@@ -110,7 +110,7 @@ const SnippetBar = ({
 		};
 
 		updateHistory();
-	}, [brew]);
+	}, [brew.editId, brew.version]);
 
 	const handleSnippetClick = (injectedText)=>onInject(injectedText);
 

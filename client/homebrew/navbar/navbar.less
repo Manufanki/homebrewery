@@ -37,7 +37,8 @@
 
 		&:has(.brewTitle) {
 			flex-grow : 1;
-			min-width : 300px;
+			min-width : 80px;
+			overflow  : hidden;
 		}
 		>.brewTitle { cursor : auto; }
 	}
@@ -75,16 +76,18 @@
 		#backgroundColorsHover;
 		.animate(background-color);
 		display          : flex;
+		flex-shrink      : 0;
 		align-items      : center;
 		justify-content  : center;
 		height           : 100%;
-		padding          : 8px 12px;
+		padding          : 8px 10px;
 		font-size        : 10px;
 		font-weight      : 800;
 		line-height      : 13px;
 		color            : white;
 		text-transform   : uppercase;
 		text-decoration  : none;
+		white-space      : nowrap;
 		cursor           : pointer;
 		background-color : #333333;
 		i {

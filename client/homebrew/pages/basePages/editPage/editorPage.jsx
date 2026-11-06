@@ -160,7 +160,16 @@ const EditorPage = (props)=>{
 
 	//======----- Check for unsaved changes and autosave if enabled -----======
 	useEffect(()=>{
-		const hasChange = !_.isEqual(currentBrew, lastSavedBrew.current);
+		const saved = lastSavedBrew.current;
+		const hasChange = currentBrew.text !== saved.text ||
+			currentBrew.style !== saved.style ||
+			currentBrew.snippets !== saved.snippets ||
+			currentBrew.title !== saved.title ||
+			currentBrew.description !== saved.description ||
+			currentBrew.renderer !== saved.renderer ||
+			currentBrew.theme !== saved.theme ||
+			currentBrew.lang !== saved.lang ||
+			!_.isEqual(currentBrew.tags, saved.tags);
 		setUnsavedChanges(hasChange);
 		unsavedChangesRef.current = hasChange;
 

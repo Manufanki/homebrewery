@@ -20,6 +20,7 @@ import { printCurrentBrew } from '@shared/helpers.js';
 import HeaderNav from './headerNav/headerNav.jsx';
 import safeHTML from './safeHTML.js';
 import AutomaticPages from './automaticPages.jsx';
+import { markSourceBlocks, splitIntoPaginationChunks } from './sourceMarkers.js';
 
 const PAGEBREAK_REGEX_V3 = /^(?=\\page(?:break)?(?: *{[^\n{}]*})?$)/m;
 const PAGEBREAK_REGEX_LEGACY = /\\page(?:break)?/m;
@@ -87,6 +88,8 @@ const BrewPage = (props)=>{
 let renderedPages = [];
 const pageTemplates = [];
 let rawPages      = [];
+let rawPageOffsets = [];
+let renderedPageCache = new Map();
 
 const BrewRenderer = (props)=>{
 	props = {
@@ -133,7 +136,14 @@ const BrewRenderer = (props)=>{
 	if(props.renderer == 'legacy') {
 		rawPages = props.text.split(PAGEBREAK_REGEX_LEGACY);
 	} else {
-		rawPages = props.text.split(PAGEBREAK_REGEX_V3);
+		// Normalize line endings so source offsets match the editor document (CodeMirror uses \n).
+		rawPages = props.text.replace(/\r\n?/g, '\n').split(PAGEBREAK_REGEX_V3);
+		rawPageOffsets = [];
+		let runningOffset = 0;
+		rawPages.forEach((page)=>{
+			rawPageOffsets.push(runningOffset);
+			runningOffset += page.length;
+		});
 	}
 
 	const handlePageVisibilityChange = (pageNum, isVisible, isCenter, sourcePage = pageNum)=>{
@@ -193,6 +203,7 @@ const BrewRenderer = (props)=>{
 
 			return <BrewPage className='page phb' index={index} key={index} contents={html} style={styles} onVisibilityChange={handlePageVisibilityChange} />;
 		} else {
+			let sourceOffset = rawPageOffsets[index] ?? 0;
 			if(pageText.startsWith('\\page')) {
 				const firstLineTokens  = hbfm.marked.lexer(pageText.split('\n', 1)[0])[0].tokens;
 				const injectedTags = firstLineTokens?.find((obj)=>obj.injectedTags !== undefined)?.injectedTags;
@@ -216,13 +227,60 @@ const BrewRenderer = (props)=>{
 						}
 					}
 				}
+				sourceOffset += pageText.includes('\n') ? pageText.indexOf('\n') + 1 : pageText.length;
 				pageText = pageText.includes('\n') ? pageText.substring(pageText.indexOf('\n') + 1) : ''; // Remove the \page line
 			}
 
 			// DO NOT REMOVE!!! REQUIRED FOR BACKWARDS COMPATIBILITY WITH NON-UPGRADABLE VERSIONS OF CHROME.
 			if(!automatic) pageText += `\n\n&nbsp;\n\\column\n&nbsp;`; //Artificial column break at page end to emulate column-fill:auto (until `wide` is used, when column-fill:balance will reappear)
 
-			const html = hbfm.render(pageText, index);
+			if(automatic) {
+				const chunks = splitIntoPaginationChunks(pageText, sourceOffset);
+				const prefixKey = `${props.renderer}|${displayOptions.pageShadows}|${classes}|${JSON.stringify(styles)}|${JSON.stringify(attributes)}|`;
+				const subChunks = chunks.map((chunk)=>{
+					const cacheKey = `${prefixKey}${chunk.text}`;
+					let entry = renderedPageCache.get(cacheKey);
+					if(!entry) {
+						const rawHtml = safeHTML(hbfm.render(markSourceBlocks(chunk.text, 0), 0));
+						entry = {
+							rawHtml,
+							parsedBlocks    : null,
+							lastRelOffset   : 0,
+							lastShiftedHtml : rawHtml,
+						};
+						renderedPageCache.set(cacheKey, entry);
+					}
+					const relChunkOffset = chunk.offset - sourceOffset;
+					let shiftedHtml;
+					if(relChunkOffset === 0) {
+						shiftedHtml = entry.rawHtml;
+					} else if(entry.lastRelOffset === relChunkOffset) {
+						shiftedHtml = entry.lastShiftedHtml;
+					} else {
+						shiftedHtml = entry.rawHtml.replace(/data-hb-src='(\d+)'/g, (_, n)=>`data-hb-src='${Number(n) + relChunkOffset}'`);
+						entry.lastRelOffset = relChunkOffset;
+						entry.lastShiftedHtml = shiftedHtml;
+					}
+					return {
+						entry,
+						offset      : chunk.offset,
+						relOffset   : relChunkOffset,
+						shiftedHtml,
+					};
+				});
+				return {
+					key        : index,
+					className  : classes,
+					index,
+					baseOffset : sourceOffset,
+					contents   : subChunks.length === 1 ? subChunks[0].shiftedHtml : subChunks.map((sc)=>sc.shiftedHtml).join('\n'),
+					subChunks,
+					style      : styles,
+					attributes : { ...attributes, 'data-source-page': String(index + 1) },
+				};
+			}
+
+			const html = hbfm.render(markSourceBlocks(pageText, sourceOffset), index);
 
 			return <BrewPage className={classes} index={index} key={index} contents={html} style={styles} attributes={attributes} onVisibilityChange={handlePageVisibilityChange} />;
 		}
@@ -231,7 +289,10 @@ const BrewRenderer = (props)=>{
 	const renderPages = ()=>{
 		if(props.errors?.length)
 			return renderedPages;
-		if(automatic) return rawPages.map((page, index)=>renderPage(page, index));
+		if(automatic) {
+			if(renderedPageCache.size > 600) renderedPageCache = new Map();
+			return rawPages.map((page, index)=>renderPage(page, index));
+		}
 
 		if(rawPages.length != renderedPages.length) { // Re-render all pages when page count changes
 			renderedPages.length = 0;
@@ -312,7 +373,12 @@ const BrewRenderer = (props)=>{
 	};
 
 	const renderedStyle = useMemo(()=>renderStyle(), [props.style, props.themeBundle]);
-	renderedPages = useMemo(()=>renderPages(), [props.text, props.renderer, props.style, props.themeBundle, centerPage, displayOptions]);
+	renderedPages = useMemo(
+		()=>renderPages(),
+		automatic
+			? [props.text, props.renderer, displayOptions.pageShadows]
+			: [props.text, props.renderer, props.style, props.themeBundle, centerPage, displayOptions]
+	);
 
 	return (
 		<>
@@ -350,10 +416,10 @@ const BrewRenderer = (props)=>{
 					{state.isMounted
 						&&
 						<>
+							{renderedStyle}
 							<div className={`pages ${displayOptions.startOnRight ? 'recto' : 'verso'}	${displayOptions.spread}`} lang={`${props.lang || 'en'}`} style={pagesStyle} ref={pagesRef}>
 								{automatic ? <AutomaticPages pages={renderedPages} css={`${props.themeBundle?.styles?.join('\n') || '@import url("/themes/V3/Blank/style.css");'}\n${props.style || ''}`} onPageCount={handlePageCount} onVisibilityChange={handlePageVisibilityChange} onStatus={setPaginationStatus} /> : renderedPages}
 							</div>
-							{renderedStyle}
 						</>
 					}
 				</div>

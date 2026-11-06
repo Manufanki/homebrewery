@@ -102,6 +102,11 @@ describe('Markdown file storage', ()=>{
 			await request(fileApp).get('/api/files').set('Host', 'attacker.example').expect(403);
 			await request(fileApp).get('/api/files').set('Origin', 'https://attacker.example').expect(403);
 			await request(fileApp).get('/').expect(200).expect(/Markdown Files/);
+			await request(fileApp).get('/staticFonts/Libra%20BT.ttf').expect(200);
+			await request(fileApp).get('/staticFonts/Alois%20Light%20Regular.otf').expect(200);
+			await request(fileApp).get('/staticFonts/aaaor.ttf').expect(200);
+			await request(fileApp).get('/staticFonts/Tolkienesque.ttf').expect(200);
+			await request(fileApp).get('/staticFonts/private.json').expect(404);
 			const created = await request(fileApp).post('/api').send({
 				filePath : 'nested/example.md', text     : '# Example\n![Image](assets/picture.png)',
 				title    : 'Example', renderer : 'V3', theme    : '5ePHB', lang     : 'de', tags     : ['test'], style    : '.page { color: red; }'

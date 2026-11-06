@@ -382,83 +382,74 @@ export function customHighlightPlugin(renderer, tab, settings) {
 				this.decorations = this.buildDecorations(view);
 			}
 			update(update) {
-				if(update.docChanged) {
+				if(update.docChanged || update.viewportChanged) {
 					this.decorations = this.buildDecorations(update.view);
 				}
 			}
 			buildDecorations(view) {
 				const decos = [];
-				const tokens = tokenize(view.state.doc.toString());
-				let pageCount = 1;
-				let snippetCount = 0;
-
-				const tree = ensureSyntaxTree(view.state, view.state.doc.length, 50) || syntaxTree(view.state);
-				tree.iterate({
-					enter : (node)=>{
-						if(node.name === 'Image' && settings.showImagePreviews) {
-							const url = getUrl(node, view.state.doc);
-
-							const widgetPosition = node.node.lastChild.from;
-							//this is not exactly standard, but should hold,
-							//and is the shortest way i could find of positioning
-							//the image inside the cm-image node
-
+				const doc = view.state.doc;
+				const addImageDecos = (tree, from, to)=>{
+					if(!settings.showImagePreviews) return;
+					tree.iterate({
+						from,
+						to,
+						enter : (node)=>{
+							if(node.name !== 'Image') return;
+							const url = getUrl(node, doc);
 							if(!url) return;
-
-							decos.push(
-								Decoration.mark({
-									class : 'cm-image'
-								}).range(node.from, node.to)
-							);
-							decos.push(
-								Decoration.widget({
-									widget : new ImageWidget(url),
-									side   : 1
-								}).range(widgetPosition)
-							);
+							decos.push(Decoration.mark({ class: 'cm-image' }).range(node.from, node.to));
+							decos.push(Decoration.widget({ widget: new ImageWidget(url), side: 1 }).range(node.node.lastChild.from));
 						}
-					}
-				});
-
-				tokens.forEach((token)=>{
-					const line = view.state.doc.line(token.line + 1);
-
-					if(token.from != null && token.to != null && token.from < token.to) {
-						const from = line.from + token.from;
-						const to = line.from + token.to;
-
-						const attrs = {};
-						if(token.type === 'Image' && token.url && settings.showImagePreviews) {
-
-							attrs['data-url'] = token.url;
+					});
+				};
+				const addTokenDecos = (tokens, baseLine, skipPageLines)=>{
+					let pageCount = 1;
+					let snippetCount = 0;
+					tokens.forEach((token)=>{
+						if(skipPageLines && token.type === 'pageLine' && tab === 'brewText') return;
+						const line = doc.line(baseLine + token.line);
+						if(token.from != null && token.to != null && token.from < token.to) {
+							const attrs = token.type === 'Image' && token.url && settings.showImagePreviews ? { attributes: { 'data-url': token.url } } : {};
+							decos.push(Decoration.mark({ class: `cm-${token.type}`, ...attrs }).range(line.from + token.from, line.from + token.to));
+						} else {
+							decos.push(Decoration.line({ class: `cm-${token.type}` }).range(line.from));
+							if(token.type === 'pageLine' && tab === 'brewText') {
+								if(line.from > 0) pageCount++;
+								decos.push(Decoration.line({ attributes: { 'data-page-number': pageCount } }).range(line.from));
+							}
+							if(token.type === 'snippetLine' && tab === 'brewSnippets') {
+								decos.push(Decoration.line({ attributes: { 'data-page-number': ++snippetCount } }).range(line.from));
+							}
 						}
+					});
+				};
 
-						decos.push(
-							Decoration.mark({
-								class : `cm-${token.type}`,
-								...(Object.keys(attrs).length
-									? { attributes: attrs }
-									: {})
-							}).range(from, to)
-						);
-					} else {
-						decos.push(
-							Decoration.line({
-								class : `cm-${token.type}`
-							}).range(line.from)
-						);
-						if(token.type === 'pageLine' && tab === 'brewText') {
-							pageCount++;
-							if(line.from === 0) pageCount--;
+				if(doc.length > 30000) {
+					let pageCount = 1;
+					for (let i = 1; i <= doc.lines; i++) {
+						const line = doc.line(i);
+						if(tab === 'brewText' && /^(?=\\page(?:break)?(?: *{[^\n{}]*})?$)/m.test(line.text)) {
+							if(line.from > 0) pageCount++;
+							decos.push(Decoration.line({ class: 'cm-pageLine' }).range(line.from));
 							decos.push(Decoration.line({ attributes: { 'data-page-number': pageCount } }).range(line.from));
 						}
-						if(token.type === 'snippetLine' && tab === 'brewSnippets') {
-							snippetCount++;
-							decos.push(Decoration.line({ attributes: { 'data-page-number': snippetCount } }).range(line.from));
-						}
 					}
-				});
+					const tree = syntaxTree(view.state);
+					for (const { from: vFrom, to: vTo } of view.visibleRanges) {
+						const startLine = doc.lineAt(vFrom).number;
+						const sliceFrom = doc.line(startLine).from;
+						const sliceTo = doc.line(doc.lineAt(vTo).number).to;
+						addTokenDecos(tokenize(doc.sliceString(sliceFrom, sliceTo)), startLine, true);
+						addImageDecos(tree, sliceFrom, sliceTo);
+					}
+					decos.sort((a, b)=>a.from - b.from || a.to - b.to);
+					return Decoration.set(decos, true);
+				}
 
+				const tree = ensureSyntaxTree(view.state, doc.length, 50) || syntaxTree(view.state);
+				addImageDecos(tree);
+				addTokenDecos(tokenize(doc.toString()), 1, false);
 				decos.sort((a, b)=>a.from - b.from || a.to - b.to);
 				return Decoration.set(decos);
 			}

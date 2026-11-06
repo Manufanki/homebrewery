@@ -5,12 +5,13 @@ import express from 'express';
 import { DEFAULT_BREW } from './brewDefaults.js';
 import { splitTextStyleAndMetadata } from '../shared/helpers.js';
 import Themes from '../themes/themes.json' with { type: 'json' };
+import { createStyleTemplateStore, styleTemplateRoutes } from './style-templates.js';
 
 const fail = (status, message)=>Object.assign(new Error(message), { status });
 const revision = (text)=>createHash('sha256').update(text).digest('hex');
 const fileId = (name)=>Buffer.from(name).toString('base64url');
 
-export function createFileStorage(directory, serialize) {
+export function createFileStorage(directory, serialize, styleTemplates = createStyleTemplateStore()) {
 	fs.mkdirSync(directory, { recursive: true });
 	const root = fs.realpathSync(directory);
 	const locks = new Set();
@@ -43,6 +44,11 @@ export function createFileStorage(directory, serialize) {
 		const stats = fs.statSync(target);
 		const brew = { ...structuredClone(DEFAULT_BREW), title: path.basename(name, path.extname(name)), text: source };
 		splitTextStyleAndMetadata(brew);
+		if(brew.styleTemplate) {
+			const template = styleTemplates.read(brew.styleTemplate);
+			brew.styleTemplate = template.id;
+			if(brew.style === undefined) brew.style = template.css;
+		}
 		return { ...brew, filePath: name, editId: id, shareId: id, version: revision(source), createdAt: stats.birthtime, updatedAt: stats.mtime };
 	};
 
@@ -71,7 +77,15 @@ export function createFileStorage(directory, serialize) {
 			if(!create && revision(fs.readFileSync(target, 'utf8')) !== brew.version) throw fail(409, 'This file changed on disk. Reload before saving to avoid overwriting those changes.');
 			fs.mkdirSync(path.dirname(target), { recursive: true });
 			temporary = path.join(path.dirname(target), `.${randomUUID()}.tmp`);
-			fs.writeFileSync(temporary, serialize({ ...structuredClone(DEFAULT_BREW), ...brew }), { encoding: 'utf8', flag: 'wx' });
+			const savedBrew = { ...structuredClone(DEFAULT_BREW), ...brew };
+			if(savedBrew.styleTemplate) {
+				const template = styleTemplates.read(savedBrew.styleTemplate);
+				if(savedBrew.style === undefined || savedBrew.style === template.css) {
+					savedBrew.styleTemplate = template.id;
+					delete savedBrew.style;
+				} else delete savedBrew.styleTemplate;
+			}
+			fs.writeFileSync(temporary, serialize(savedBrew), { encoding: 'utf8', flag: 'wx' });
 			if(create) {
 				fs.linkSync(temporary, target);
 				fs.unlinkSync(temporary);
@@ -85,7 +99,7 @@ export function createFileStorage(directory, serialize) {
 		}
 	};
 
-	return { root, resolve, decode, read, list, save };
+	return { root, resolve, decode, read, list, save, styleTemplates };
 }
 
 export function fileStorageRoutes(store, { themeHandler, defaultMetaTags }) {
@@ -99,6 +113,7 @@ export function fileStorageRoutes(store, { themeHandler, defaultMetaTags }) {
 		next();
 	});
 	router.get('/api/files', (req, res)=>res.json(store.list()));
+	router.use(styleTemplateRoutes(store.styleTemplates));
 	router.post('/api', (req, res)=>{
 		if(typeof req.body.filePath !== 'string') throw fail(400, 'Choose a Markdown file path.');
 		res.status(201).json(store.save(req.body.filePath, req.body, true));

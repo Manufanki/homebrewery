@@ -12,8 +12,9 @@ const SplitPane = (props)=>{
 
 	const [isDragging, setIsDragging] = useState(false);
 	const [dividerPos, setDividerPos] = useState(null);
-	const [moveSource, setMoveSource] = useState(false);
-	const [moveBrew, setMoveBrew] = useState(false);
+	// Click counters: each click changes the value so effects fire on every click (a boolean toggle only fired on every second click).
+	const [moveSource, setMoveSource] = useState(0);
+	const [moveBrew, setMoveBrew] = useState(0);
 	const [showMoveArrows, setShowMoveArrows] = useState(true);
 	const [liveScroll, setLiveScroll] = useState(false);
 
@@ -61,11 +62,11 @@ const SplitPane = (props)=>{
 	const  renderMoveArrows = (showMoveArrows &&
 		<>
 			<div className='arrow left'
-				onClick={()=>setMoveSource(!moveSource)} >
+				onClick={()=>setMoveSource((count)=>count + 1)} >
 				<i className='fas fa-arrow-left' />
 			</div>
 			<div className='arrow right'
-				onClick={()=>setMoveBrew(!moveBrew)} >
+				onClick={()=>setMoveBrew((count)=>count + 1)} >
 				<i className='fas fa-arrow-right' />
 			</div>
 			<div id='scrollToggleDiv' className={liveScroll ? 'arrow lock' : 'arrow unlock'}

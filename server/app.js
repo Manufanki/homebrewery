@@ -35,6 +35,7 @@ import forceSSL           from './forcessl.mw.js';
 
 import dbCheck            from './middleware/dbCheck.js';
 import { createFileStorage, fileStorageRoutes } from './file-storage.js';
+import { styleTemplateRoutes } from './style-templates.js';
 
 import cors from 'cors';
 
@@ -74,7 +75,7 @@ export default async function createApp(vite) {
 	app.use((req, res, next)=>fileMode && req.path.startsWith('/files/content/') ? next() : contentNegotiation(req, res, next));
 	app.use(bodyParser.json({ limit: '25mb' }));
 	app.use(cookieParser());
-	if(!fileMode) app.use(forceSSL);
+	if(!fileMode && !isLocalEnvironment) app.use(forceSSL);
 
 
 	const corsOptions = {
@@ -123,6 +124,7 @@ export default async function createApp(vite) {
 		return next();
 	});
 
+	if(isLocalEnvironment && !fileMode) app.use(styleTemplateRoutes());
 	if(!fileMode) {
 		app.use(homebrewApi);
 		app.use(adminApi(vite));
@@ -230,7 +232,12 @@ export default async function createApp(vite) {
 
 	// Add Static Local Paths
 	app.use('/staticImages', express.static(config.get('hb_images') && fs.existsSync(config.get('hb_images')) ? config.get('hb_images') :'staticImages'));
-	app.use('/staticFonts', express.static(config.get('hb_fonts')  && fs.existsSync(config.get('hb_fonts')) ? config.get('hb_fonts'):'staticFonts'));
+	let fontDirectory = isLocalEnvironment ? path.resolve('../fonts') : 'staticFonts';
+	if(config.get('hb_fonts') && fs.existsSync(config.get('hb_fonts'))) fontDirectory = config.get('hb_fonts');
+	app.use('/staticFonts', (req, res, next)=>{
+		if(isLocalEnvironment && !/\.(ttf|otf|woff2?)$/i.test(req.path)) return res.sendStatus(404);
+		next();
+	}, express.static(fontDirectory));
 
 	//Send rendered page
 	app.use(asyncHandler(async (req, res, next)=>{

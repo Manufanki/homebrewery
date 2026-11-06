@@ -81,4 +81,15 @@ describe('automatic pagination worker', ()=>{
 		await expect(promise).rejects.toThrow('timed out');
 		expect(document.querySelector('iframe')).toBeNull();
 	});
+
+	it('keeps columnSplit as a column break and suppresses redundant right-column splits', async ()=>{
+		const controller = new AbortController();
+		const promise = paginateAutomatically({ ...settings, signal: controller.signal });
+		const frame = document.querySelector('iframe');
+		expect(frame.srcdoc).toContain('break-after: column !important');
+		expect(frame.srcdoc).toContain('data-column-split-suppressed');
+		expect(frame.srcdoc).toContain('syncColumnSplits');
+		controller.abort();
+		await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+	});
 });

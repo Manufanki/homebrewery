@@ -102,6 +102,7 @@ const CodeEditor = forwardRef(
 			value = '',
 			onChange = ()=>{},
 			onCursorChange = ()=>{},
+			onSelectionChange = ()=>{},
 			onViewChange = ()=>{},
 			onThemeChange = ()=>{},
 			editorTheme = 'default',
@@ -120,6 +121,8 @@ const CodeEditor = forwardRef(
 		const scrollRef = useRef({});
 		const foldsRef = useRef({});
 		const pageMap = useRef([]);
+		const selectionChangeRef = useRef(onSelectionChange);
+		selectionChangeRef.current = onSelectionChange;
 
 		const recomputePages = (doc)=>{
 			if(tab !== 'brewText') return;
@@ -189,8 +192,9 @@ const CodeEditor = forwardRef(
 				}
 				if(update.selectionSet) {
 					const pos = update.state.selection.main.head;
-					const page = findPageFromPos(pos);
-					onCursorChange(page);
+					onCursorChange(findPageFromPos(pos));
+					const { from, to } = update.state.selection.main;
+					selectionChangeRef.current(from, to, update.docChanged);
 				}
 			});
 
@@ -394,6 +398,15 @@ const CodeEditor = forwardRef(
 				view.focus();
 			},
 			getCursorPosition : ()=>viewRef.current.state.selection.main.head,
+
+			selectRange : (from, to)=>{
+				const view = viewRef.current;
+				if(!view) return;
+				const anchor = Math.min(from, view.state.doc.length);
+				let head = Math.min(to, view.state.doc.length);
+				while (head > anchor && /\s/.test(view.state.sliceDoc(head - 1, head))) head--;
+				view.dispatch({ selection: { anchor, head }, effects: EditorView.scrollIntoView(anchor, { y: 'center' }) });
+			},
 
 			scrollToPage : (pageNumber, smooth = true)=>{
 				const view = viewRef.current;

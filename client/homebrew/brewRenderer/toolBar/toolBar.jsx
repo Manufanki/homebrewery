@@ -10,7 +10,7 @@ const MIN_ZOOM = 10;
 
 const TOOLBAR_VISIBILITY = 'HB_renderer_toolbarVisibility';
 
-const ToolBar = ({ displayOptions, onDisplayOptionsChange, visiblePages, totalPages, headerState, setHeaderState })=>{
+const ToolBar = ({ displayOptions, onDisplayOptionsChange, visiblePages, totalPages, headerState, setHeaderState, automaticPagination = true, onToggleAutomaticPagination })=>{
 
 	const [pageNum, setPageNum]     = useState(1);
 	const [toolsVisible, setToolsVisible] = useState(true);
@@ -270,6 +270,21 @@ const ToolBar = ({ displayOptions, onDisplayOptionsChange, visiblePages, totalPa
 				>
 					<i aria-hidden='true' className='fas fa-arrow-right'></i>
 				</button>
+				{onToggleAutomaticPagination && (
+					<button
+						id='auto-pagination-toggle'
+						className={`tool ${automaticPagination ? 'active' : ''}`}
+						type='button'
+						data-tooltip-bottom={automaticPagination ? 'Disable Automatic Pagination (faster editing)' : 'Enable Automatic Pagination'}
+						aria-label='Toggle Automatic Pagination'
+						aria-pressed={automaticPagination}
+						onClick={onToggleAutomaticPagination}
+						style={{ marginLeft: '6px', padding: '0 8px', width: 'auto', fontSize: '11px', fontWeight: 700, gap: '5px', backgroundColor: automaticPagination ? '#28A745' : '#444444', color: '#FFFFFF', borderRadius: '3px' }}
+					>
+						<i aria-hidden='true' className='fas fa-columns' />
+						<span>AUTO PAGES: {automaticPagination ? 'ON' : 'OFF'}</span>
+					</button>
+				)}
 			</div>
 		</div>
 	);

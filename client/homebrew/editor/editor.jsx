@@ -2,12 +2,13 @@
 import './editor.less';
 import React, { useState, useRef, useEffect, forwardRef, useImperativeHandle } from 'react';
 import dedent from 'dedent';
-import { EditorView } from '@codemirror/view';
 
 import CodeEditor from '@components/codeEditor/codeEditor.jsx';
+import { getSourceBlocks, blockAtNode, blockAtViewportCenter, blockAtOffset, blocksInRange, highlightBlocks } from './sourceSync.js';
 import SnippetBar from './snippetbar/snippetbar.jsx';
 import MetadataEditor from './metadataEditor/metadataEditor.jsx';
 import SettingsEditor from './settingsEditor/settingsEditor.jsx';
+import StylePresetBar from './stylePresetBar.jsx';
 
 const EDITOR_THEME_KEY = 'HB_editor_theme';
 const EDITOR_SETTINGS_KEY = 'HB_edit_settings';
@@ -100,6 +101,9 @@ const Editor = forwardRef(
 		const editor = useRef(null);
 		const codeEditor = useRef(null);
 		const throttleBrewMove = useRef(null);
+		const activeViewRef = useRef(view);
+		activeViewRef.current = view;
+		const selectingFromPreview = useRef(false);
 
 		const isText = ()=>isView('text');
 		const isStyle = ()=>isView('style');
@@ -111,7 +115,10 @@ const Editor = forwardRef(
 
 		useEffect(()=>{
 			const brewRenderer = document.getElementById('BrewRenderer');
-			brewRenderer.onload = ()=>brewRenderer.contentDocument?.addEventListener('keydown', handleControlKeys);
+			brewRenderer.onload = ()=>{
+				brewRenderer.contentDocument?.addEventListener('keydown', handleControlKeys);
+				brewRenderer.contentDocument?.addEventListener('mouseup', handlePreviewSelection);
+			};
 			document.addEventListener('keydown', handleControlKeys);
 
 			const localEditorTheme = window.localStorage.getItem(EDITOR_THEME_KEY);
@@ -134,8 +141,8 @@ const Editor = forwardRef(
 			};
 		}, []);
 
-		useEffect(()=>{ if(moveBrew) brewJump(); }, [moveBrew]);
-		useEffect(()=>{ if(moveSource) sourceJump(); }, [moveSource]);
+		useEffect(()=>{ if(moveBrew) jumpPreviewToCursor(); }, [moveBrew]);
+		useEffect(()=>{ if(moveSource) jumpEditorToPreview(); }, [moveSource]);
 		useEffect(()=>{ if(liveScroll) sourceJump(currentBrewRendererPageNum, false); }, [currentBrewRendererPageNum, liveScroll]);
 		useEffect(()=>{ if(liveScroll) brewJump(currentEditorViewPageNum, false); }, [currentEditorViewPageNum, liveScroll]);
 		useEffect(()=>{ if(liveScroll) brewJump(currentEditorCursorPageNum, false); }, [currentEditorCursorPageNum, liveScroll]);
@@ -148,8 +155,8 @@ const Editor = forwardRef(
 			if(!(e.ctrlKey && e.metaKey && e.shiftKey)) return;
 			const LEFTARROW_KEY = 37;
 			const RIGHTARROW_KEY = 39;
-			if(e.keyCode == RIGHTARROW_KEY) brewJump();
-			if(e.keyCode == LEFTARROW_KEY) sourceJump();
+			if(e.keyCode == RIGHTARROW_KEY) jumpPreviewToCursor();
+			if(e.keyCode == LEFTARROW_KEY) jumpEditorToPreview();
 			if(e.keyCode == LEFTARROW_KEY || e.keyCode == RIGHTARROW_KEY) {
 				e.stopPropagation();
 				e.preventDefault();
@@ -175,6 +182,62 @@ const Editor = forwardRef(
 		useEffect(()=>{
 			codeEditor.current?.focus();
 		}, [view]);
+
+		const previewDocument = ()=>window.frames['BrewRenderer']?.contentDocument;
+
+		// Preview -> editor: selecting or clicking a preview block selects its source in the editor.
+		const handlePreviewSelection = (event)=>{
+			if(activeViewRef.current !== 'text' || !codeEditor.current) return;
+			const doc = previewDocument();
+			const blocks = getSourceBlocks(doc);
+			const selection = doc.getSelection();
+			const hasText = selection && !selection.isCollapsed;
+			const start = blockAtNode(blocks, hasText ? selection.anchorNode : event.target);
+			const end = hasText ? blockAtNode(blocks, selection.focusNode) : start;
+			if(!start || !end) return;
+
+			selectingFromPreview.current = true;
+			try {
+				codeEditor.current.selectRange(Math.min(start.from, end.from), Math.max(start.to, end.to));
+			} finally {
+				selectingFromPreview.current = false;
+			}
+		};
+
+		// Editor -> preview: the selected source blocks are highlighted in the preview.
+		const handleSourceSelection = (from, to, docChanged)=>{
+			if(activeViewRef.current !== 'text' || docChanged) return;
+			const doc = previewDocument();
+			if(!doc) return;
+			highlightBlocks(doc, blocksInRange(getSourceBlocks(doc), from, to), { scroll: !selectingFromPreview.current });
+		};
+
+		// Arrow right: scroll the preview to the block at the editor cursor.
+		const jumpPreviewToCursor = ()=>{
+			if(activeViewRef.current !== 'text' || !codeEditor.current) return;
+			const doc = previewDocument();
+			const block = blockAtOffset(getSourceBlocks(doc), codeEditor.current.getCursorPosition());
+			if(!block?.element) return brewJump();
+			highlightBlocks(doc, [block], { scroll: true });
+		};
+
+		// Arrow left: select the source block at the center of the preview in the editor.
+		const jumpEditorToPreview = ()=>{
+			if(activeViewRef.current !== 'text' || !codeEditor.current) return;
+			const doc = previewDocument();
+			const root = doc?.documentElement;
+			const blocks = getSourceBlocks(doc);
+			const centerElement = root ? doc.elementFromPoint(root.clientWidth / 2, root.clientHeight / 2) : null;
+			const block = blockAtNode(blocks, centerElement) || (root ? blockAtViewportCenter(blocks, root.clientHeight) : null);
+			if(!block) return sourceJump();
+			highlightBlocks(doc, [block], { scroll: false });
+			selectingFromPreview.current = true;
+			try {
+				codeEditor.current.selectRange(block.from, block.to);
+			} finally {
+				selectingFromPreview.current = false;
+			}
+		};
 
 		const brewJump = (targetPage = currentEditorCursorPageNum, smooth = true)=>{
 			if(!window || !isText() || isJumping || jumpSource === 'source') return;
@@ -262,6 +325,7 @@ const Editor = forwardRef(
 							value={brew.text}
 							onChange={onBrewChange('text')}
 							onCursorChange={(page)=>updateCurrentCursorPage(page)}
+							onSelectionChange={handleSourceSelection}
 							onViewChange={(page)=>updateCurrentViewPage(page)}
 							editorTheme={editorSettings.editorTheme}
 							onThemeChange={setIsDark}
@@ -274,7 +338,8 @@ const Editor = forwardRef(
 			}
 			if(isStyle()) {
 				return (
-					<>
+					<div className='styleEditorPane' style={{ height: `calc(100% - ${snippetBarHeight}px)` }}>
+						<StylePresetBar css={brew.style ?? DEFAULT_STYLE_TEXT} templateId={brew.styleTemplate} onApply={onBrewChange('metadata')} />
 						<CodeEditor
 							key='codeEditor'
 							ref={codeEditor}
@@ -286,10 +351,10 @@ const Editor = forwardRef(
 							editorTheme={editorSettings.editorTheme}
 							onThemeChange={setIsDark}
 							renderer={brew.renderer}
-							style={{ height: `calc(100% - ${snippetBarHeight}px)` }}
+							style={{ flex: 1, minHeight: 0 }}
 							settings={editorSettings}
 						/>
-					</>
+					</div>
 				);
 			}
 			if(isSnip()) {
