@@ -89,8 +89,34 @@ describe('Markdown file storage', ()=>{
 	});
 
 	it('rejects cross-origin writes', async ()=>{
+		await request(app).post('/api/restart').set('Origin', 'https://example.com').expect(403);
+		await request(app).post('/api/images').set('Origin', 'https://example.com').set('Content-Type', 'image/png').send(Buffer.from('89504e470d0a1a0a', 'hex')).expect(403);
 		await request(app).post('/api').set('Origin', 'https://example.com').send({ filePath: 'test.md', text: '' }).expect(403);
 		expect(store.list()).toEqual([]);
+	});
+
+	it('acknowledges a restart and refuses duplicate requests', async ()=>{
+		app.locals.restartHomebrewery = jest.fn();
+		await request(app).post('/api/restart').expect(200).expect({ ok: true });
+		await new Promise((resolve)=>setImmediate(resolve));
+		expect(app.locals.restartHomebrewery).toHaveBeenCalledTimes(1);
+		await request(app).post('/api/restart').expect(409);
+	});
+
+	it('uploads images with unique paths and serves the original bytes', async ()=>{
+		const image = Buffer.from('89504e470d0a1a0a', 'hex');
+		const first = await request(app).post('/api/images').set('Content-Type', 'image/png').send(image).expect(201);
+		const second = await request(app).post('/api/images').set('Content-Type', 'image/png').send(image).expect(201);
+		expect(first.body.url).not.toBe(second.body.url);
+		const response = await request(app).get(first.body.url).expect(200);
+		expect(response.body).toEqual(image);
+		expect(store.list()).toEqual([]);
+	});
+
+	it('rejects unsupported or disguised image uploads', async ()=>{
+		await request(app).post('/api/images').set('Content-Type', 'image/svg+xml').send('<svg/>').expect(400);
+		await request(app).post('/api/images').set('Content-Type', 'image/png').send('not an image').expect(400);
+		expect(fs.readdirSync(directory)).toEqual([]);
 	});
 
 	it('runs the application without a database and round-trips metadata, CSS, and source', async ()=>{

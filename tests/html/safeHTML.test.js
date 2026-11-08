@@ -1,6 +1,47 @@
 import globalJsdom from 'jsdom-global';
 globalJsdom();
 import safeHTML from '../../client/homebrew/brewRenderer/safeHTML';
+import { hbfm } from 'marked-hbfm';
+
+test.each([
+	'normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten',
+	'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference',
+	'exclusion', 'hue', 'saturation', 'color', 'luminosity', 'plus-lighter', 'add'
+])('Image blendmode attribute: %s', function(mode) {
+	const source = `![Artwork](assets/image.png) {width:319px,height:299px,blendmode: ${mode}}`;
+	const rendered = safeHTML(hbfm.render(source));
+	const holder = document.createElement('div');
+	holder.innerHTML = rendered;
+	const image = holder.querySelector('img');
+	expect(image.style.width).toBe('319px');
+	expect(image.style.height).toBe('299px');
+	expect(image.style.mixBlendMode).toBe(mode === 'add' ? 'plus-lighter' : mode);
+	expect(image.getAttribute('style')).not.toMatch(/(^|;)\s*blendmode:/);
+	expect(safeHTML(rendered)).toBe(rendered);
+});
+
+test('Image blendmode alias preserves existing styles and ignores unsupported modes', function() {
+	const rendered = safeHTML('<img style="width:319px; --HB_src:url(assets/image.png); blendmode:unknown; height:299px;">');
+	expect(rendered).toContain('width:319px');
+	expect(rendered).toContain('--HB_src:url(assets/image.png)');
+	expect(rendered).toContain('height:299px');
+	expect(rendered).not.toContain('blendmode');
+});
+
+test('Image blendmode alias is case-insensitive and works without a final semicolon', function() {
+	expect(safeHTML('<img style="BLENDMODE: Multiply">')).toBe('<img style="mix-blend-mode:multiply">');
+});
+
+test('Image blendmode works with adjacent attributes and preserves surrounding prose', function() {
+	const rendered = safeHTML(hbfm.render('![Artwork](assets/image.png){width:319px,height:299px,blendmode:multiply} Caption'));
+	expect(rendered).toContain('mix-blend-mode:multiply');
+	expect(rendered).toContain('Caption');
+});
+
+test('Image blendmode syntax in code remains literal', function() {
+	const source = '`![Artwork](assets/image.png) {width:319px,height:299px,blendmode: multiply}`';
+	expect(safeHTML(hbfm.render(source))).toContain('{width:319px,height:299px,blendmode: multiply}');
+});
 
 test('Exit if no document', function() {
 	const doc = document;

@@ -36,15 +36,23 @@ function paginationWorker(bottomArtworkSpace) {
 				.hb-auto-source::before, .hb-auto-source::after { display: none !important; }
 				.hb-auto-source + .hb-auto-source { break-before: page; }
 				.hb-auto-source > .columnWrapper { display: contents; }
-				.pagedjs_page_content { height: 100%; columns: ${geometry.columns} !important; column-gap: ${geometry.gap} !important; column-fill: auto; }
-				.page img { max-width: 100%; max-height: calc(${geometry.height}px - ${geometry.padding.split(' ')[0]} - ${geometry.padding.split(' ')[2]}); height: auto; object-fit: contain; }
-				.page .block { display: block !important; }
+				.pagedjs_pagebox > .pagedjs_area > .pagedjs_page_content,
+				.pagedjs_page_content { height: 100%; columns: ${geometry.columns} !important; column-gap: ${geometry.gap} !important; column-fill: auto; position: static !important; }
+				.pagedjs_page_content:has(.frontCover, .insideCover, .backCover, .partCover),
+				.page:has(.frontCover, .insideCover, .backCover, .partCover) .pagedjs_page_content { columns: 1 !important; }
+				.pagedjs_page:has(.partCover), .page:has(.partCover) { --pagedjs-margin-top: 0px !important; }
+				.pagedjs_page:has(.backCover), .page:has(.backCover) { --pagedjs-margin-top: 2.25cm !important; --pagedjs-margin-right: 1.3cm !important; --pagedjs-margin-bottom: 2cm !important; --pagedjs-margin-left: 1.3cm !important; }
+				.pagedjs_page_content:has(.backCover) .hb-auto-source > .columnWrapper,
+				.page:has(.backCover) .hb-auto-source > .columnWrapper { display: block !important; width: 7.6cm !important; }
+				:where(.page:not(:has(.frontCover, .insideCover, .backCover, .partCover))) img:not([style*="position"]):not([style*="width"]):not([style*="height"]) { max-width: 100%; max-height: calc(${geometry.height}px - ${geometry.padding.split(' ')[0]} - ${geometry.padding.split(' ')[2]}); height: auto; object-fit: contain; }
+				.page .block:not(.banner, .watermark) { display: block !important; }
 				.page .columnSplit { display: block !important; margin: 0 !important; height: 0 !important; break-after: column !important; -webkit-column-break-after: always !important; -moz-column-break-after: always !important; }
 				.page .columnSplit[data-column-split-suppressed="true"] { display: none !important; break-after: auto !important; -webkit-column-break-after: auto !important; -moz-column-break-after: auto !important; }
 				.page h1, .page h2, .page h3, .page h4, .page h5, .page h6 { break-after: avoid; -webkit-column-break-after: avoid; break-inside: avoid; -webkit-column-break-inside: avoid; }
 				.page .monster, .page blockquote, .page table, .page img { break-inside: avoid; -webkit-column-break-inside: avoid; }
 				.hb-auto-source:has(.bottomArtwork) { position: static !important; }
-				.pagedjs_page_content { position: relative; }
+				.pagedjs_pagebox > .pagedjs_area > .pagedjs_page_content:has(.bottomArtwork),
+				.pagedjs_page_content:has(.bottomArtwork) { position: relative !important; }
 				.page .bottomArtwork { position: absolute; left: 0; width: 100% !important; margin: 0 !important; padding: 0 !important; }
 				.page .bottomArtwork p { margin: 0 !important; text-indent: 0; }
 				.page .bottomArtwork img { display: block; width: 100% !important; height: auto !important; max-height: none; }
@@ -263,6 +271,15 @@ function paginationWorker(bottomArtworkSpace) {
 				const s = styles || window.getComputedStyle(node);
 				return s.getPropertyValue('break-inside') === 'avoid' || s.getPropertyValue('-webkit-column-break-inside') === 'avoid';
 			};
+			const isOutOfFlow = (node)=>{
+				let curr = node?.nodeType === 1 ? node : node?.parentElement;
+				while (curr && !curr.classList?.contains('columnWrapper') && !curr.classList?.contains('pagedjs_page_content')) {
+					const pos = window.getComputedStyle(curr).position;
+					if(pos === 'absolute' || pos === 'fixed') return true;
+					curr = curr.parentElement;
+				}
+				return false;
+			};
 			const checkPageOverflow = (wrapper, bounds)=>{
 				if(!wrapper || !bounds || !bounds.width) return false;
 				const end = Math.round(bounds.right) - 2;
@@ -274,7 +291,7 @@ function paginationWorker(bottomArtworkSpace) {
 					let checked = 0;
 					for (let i = children.length - 1; i >= 0 && checked < 6; i--) {
 						const child = children[i];
-						if(child.classList.contains('columnSplit') || child.classList.contains('bottomArtwork') || child.classList.contains('hbSourceMarker')) continue;
+						if(child.classList.contains('columnSplit') || child.classList.contains('bottomArtwork') || child.classList.contains('hbSourceMarker') || isOutOfFlow(child)) continue;
 						checked++;
 						for (const rect of child.getClientRects()) {
 							if(rect.width === 0 && rect.height === 0) continue;
@@ -308,11 +325,15 @@ function paginationWorker(bottomArtworkSpace) {
 					});
 				});
 				previewer.chunker.hooks.renderNode.register((clone, node, layout)=>{
+					if(clone?.nodeType === 1 && clone.tagName === 'DD' && clone.parentElement?.tagName === 'DL' && node?.nextElementSibling) {
+						clone.after('\n');
+					}
 					if(clone?.nodeType === 1 && (clone.classList.contains('columnSplit') || clone.parentElement?.classList?.contains('columnWrapper'))) {
 						syncColumnSplits(layout.element, layout.bounds);
 					}
 				});
 				previewer.chunker.hooks.onPageLayout.register((wrapper, token, layout)=>{
+					wrapper.closest?.('.pagedjs_page')?.classList.add('page');
 					layout.gap = 0;
 					let lastCleanSpanNode = null;
 					const origShouldBreak = layout.shouldBreak.bind(layout);
@@ -344,6 +365,12 @@ function paginationWorker(bottomArtworkSpace) {
 						const pageHeight = vEnd - vStart;
 						let range = origFindOverflow(rendered, bounds, gap);
 						if(range) {
+							const startCandidate = (range.startContainer.nodeType === 1 && range.startOffset < range.startContainer.childNodes.length)
+								? range.startContainer.childNodes[range.startOffset]
+								: range.startContainer;
+							if(isOutOfFlow(startCandidate)) range = undefined;
+						}
+						if(range) {
 							const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
 							const blockContainer = startEl?.closest?.('.columnWrapper > .block, .columnWrapper > blockquote');
 							if(blockContainer) {
@@ -360,7 +387,7 @@ function paginationWorker(bottomArtworkSpace) {
 							const containers = colWrappers.length ? [...colWrappers] : [rendered];
 							for (const container of containers) {
 								for (const child of container.children) {
-									if(child.classList.contains('columnSplit')) continue;
+									if(child.classList.contains('columnSplit') || child.classList.contains('bottomArtwork') || child.classList.contains('hbSourceMarker') || isOutOfFlow(child)) continue;
 									const pos = child.getBoundingClientRect();
 									const top = Math.round(pos.top);
 									const bottom = Math.floor(pos.bottom);

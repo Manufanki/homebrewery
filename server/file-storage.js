@@ -113,6 +113,29 @@ export function fileStorageRoutes(store, { themeHandler, defaultMetaTags }) {
 		next();
 	});
 	router.get('/api/files', (req, res)=>res.json(store.list()));
+	router.post('/api/restart', (req, res)=>{
+		if(!req.app.locals.restartHomebrewery) return res.status(503).json({ message: 'Restart is unavailable in this server.' });
+		if(req.app.locals.restarting) return res.status(409).json({ message: 'Homebrewery is already restarting.' });
+		req.app.locals.restarting = true;
+		res.once('finish', ()=>setImmediate(req.app.locals.restartHomebrewery));
+		res.json({ ok: true });
+	});
+	router.post('/api/images', express.raw({ type: 'image/*', limit: '10mb' }), (req, res)=>{
+		const image = req.body;
+		const signatures = {
+			'image/png': ['png', (data)=>data.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))],
+			'image/jpeg': ['jpg', (data)=>data.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))],
+			'image/gif': ['gif', (data)=>['GIF87a', 'GIF89a'].includes(data.subarray(0, 6).toString())],
+			'image/webp': ['webp', (data)=>data.subarray(0, 4).toString() === 'RIFF' && data.subarray(8, 12).toString() === 'WEBP'],
+		};
+		const format = signatures[req.get('content-type')?.split(';')[0]];
+		if(!Buffer.isBuffer(image) || !format || !format[1](image)) throw fail(400, 'Choose a PNG, JPEG, GIF, or WebP image (up to 10 MB).');
+		const name = `assets/dropped/${randomUUID()}.${format[0]}`;
+		const target = store.resolve(name);
+		fs.mkdirSync(path.dirname(target), { recursive: true });
+		fs.writeFileSync(target, image, { flag: 'wx' });
+		res.status(201).json({ url: `/files/content/${name}` });
+	});
 	router.use(styleTemplateRoutes(store.styleTemplates));
 	router.post('/api', (req, res)=>{
 		if(typeof req.body.filePath !== 'string') throw fail(400, 'Choose a Markdown file path.');

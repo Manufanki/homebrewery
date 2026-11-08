@@ -3,6 +3,12 @@
 let doc = null;
 let div = null;
 
+const imageBlendModes = new Set([
+	'normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten',
+	'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference',
+	'exclusion', 'hue', 'saturation', 'color', 'luminosity', 'plus-lighter'
+]);
+
 function safeHTML(htmlString) {
 	// If the Document interface doesn't exist, exit
 	if(typeof document == 'undefined') return null;
@@ -38,6 +44,25 @@ function safeHTML(htmlString) {
 				return;
 			};
 		});
+		if(element.localName === 'img') {
+			const sibling = element.nextSibling;
+			const attributeBlock = sibling?.nodeType === 3 ? /^\s*{([^{}\n]+)}/.exec(sibling.textContent) : null;
+			if(attributeBlock && /(?:^|,)\s*blendmode\s*:/i.test(attributeBlock[1]) &&
+				/^[\w-]+\s*:\s*[\w.%+-]+\s*(?:,\s*[\w-]+\s*:\s*[\w.%+-]+\s*)*$/.test(attributeBlock[1])) {
+				const declarations = attributeBlock[1].split(',').map((declaration)=>declaration.trim()).join(';');
+				const existing = element.getAttribute('style') || '';
+				element.setAttribute('style', `${existing}${existing.trim().endsWith(';') ? '' : ';'}${declarations};`);
+				sibling.textContent = sibling.textContent.slice(attributeBlock[0].length);
+			}
+		}
+		if(element.localName === 'img' && element.hasAttribute('style')) {
+			const style = element.getAttribute('style');
+			const normalized = style.replace(/(^|;)\s*blendmode\s*:\s*([a-z-]+)\s*(?=;|$)/gi, (match, separator, value)=>{
+				const mode = value.toLowerCase() === 'add' ? 'plus-lighter' : value.toLowerCase();
+				return imageBlendModes.has(mode) ? `${separator}mix-blend-mode:${mode}` : separator;
+			});
+			if(normalized !== style) element.setAttribute('style', normalized);
+		}
 	});
 
 	return div.innerHTML;

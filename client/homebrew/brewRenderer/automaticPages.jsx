@@ -11,10 +11,18 @@ const OUTPUT_CSS = `
 .automaticPages .hb-auto-source { width: auto !important; height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; columns: auto !important; contain: none !important; content-visibility: visible !important; overflow: visible !important; background: none !important; box-shadow: none !important; }
 .automaticPages .hb-auto-source::before, .automaticPages .hb-auto-source::after { display: none !important; }
 .automaticPages .hb-auto-source > .columnWrapper { display: contents; }
-.automaticPages .hb-auto-source .block { display: block !important; }
+.automaticPages .hb-auto-source .block:not(.banner, .watermark) { display: block !important; }
 .automaticPages .hb-auto-source .columnSplit { display: block !important; margin: 0 !important; height: 0 !important; break-after: column !important; -webkit-column-break-after: always !important; -moz-column-break-after: always !important; }
 .automaticPages .hb-auto-source .columnSplit[data-column-split-suppressed="true"] { display: none !important; break-after: auto !important; -webkit-column-break-after: auto !important; -moz-column-break-after: auto !important; }
-.automaticPages .pagedjs_page_content { height: 100%; }
+.automaticPages .pagedjs_pagebox > .pagedjs_area > .pagedjs_page_content,
+.automaticPages .pagedjs_page_content { height: 100%; position: static !important; }
+.automaticPages .pagedjs_pagebox > .pagedjs_area > .pagedjs_page_content:has(.bottomArtwork),
+.automaticPages .pagedjs_page_content:has(.bottomArtwork) { position: relative !important; }
+.automaticPages .pagedjs_page_content:has(.frontCover, .insideCover, .backCover, .partCover),
+.automaticPages .page:has(.frontCover, .insideCover, .backCover, .partCover) .pagedjs_page_content { columns: 1 !important; }
+.automaticPages .page:has(.partCover) { --pagedjs-margin-top: 0px !important; }
+.automaticPages .page:has(.backCover) { --pagedjs-margin-top: 2.25cm !important; --pagedjs-margin-right: 1.3cm !important; --pagedjs-margin-bottom: 2cm !important; --pagedjs-margin-left: 1.3cm !important; }
+.automaticPages .page:has(.backCover) .hb-auto-source > .columnWrapper { display: block !important; width: 7.6cm !important; }
 .facing.recto .automaticPages > .page:first-child { grid-column-start: 2; }
 .facing .automaticPages > .page, .flow .automaticPages > .page { margin-left: 0; margin-right: 0; }
 @media print { .automaticPages > .pagedjs_page.page { margin: 0 !important; box-shadow: none !important; break-after: page; } .automaticPages > .pagedjs_page:last-child { break-after: auto; } }

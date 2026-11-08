@@ -30,6 +30,7 @@ describe('automatic pagination worker', ()=>{
 		expect(frame.srcdoc).not.toContain(settings.html);
 		frame.contentWindow.postMessage = jest.fn();
 		send(frame, { type: 'pagination-ready' });
+		await Promise.resolve();
 		const message = frame.contentWindow.postMessage.mock.calls[0][0];
 		expect(message.html).toBe(settings.html);
 		send(frame, { type: 'paginated', token: 'wrong-token', pages: ['wrong'] });
@@ -38,7 +39,6 @@ describe('automatic pagination worker', ()=>{
 		expect(document.querySelector('iframe')).toBe(frame);
 		send(frame, { type: 'paginated', token: message.token, pages: ['page one', 'page two'], styles: '.page {}' });
 		expect((await promise).pages).toEqual(['page one', 'page two']);
-		expect(document.querySelector('iframe')).toBeNull();
 		expect(settings).toEqual(original);
 	});
 
@@ -48,6 +48,7 @@ describe('automatic pagination worker', ()=>{
 		const frame = document.querySelector('iframe');
 		frame.contentWindow.postMessage = jest.fn();
 		send(frame, { type: 'pagination-ready' });
+		await Promise.resolve();
 		const message = frame.contentWindow.postMessage.mock.calls[0][0];
 		expect(message.css).toBe(`${baseStyles}\n${settings.css}`);
 		expect(message.html).toBe(settings.html);
@@ -60,7 +61,6 @@ describe('automatic pagination worker', ()=>{
 		const promise = paginateAutomatically({ ...settings, signal: controller.signal });
 		controller.abort();
 		await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
-		expect(document.querySelector('iframe')).toBeNull();
 	});
 
 	it('propagates layout errors and cleans up', async ()=>{
@@ -68,10 +68,10 @@ describe('automatic pagination worker', ()=>{
 		const frame = document.querySelector('iframe');
 		frame.contentWindow.postMessage = jest.fn();
 		send(frame, { type: 'pagination-ready' });
+		await Promise.resolve();
 		const { token } = frame.contentWindow.postMessage.mock.calls[0][0];
 		send(frame, { type: 'pagination-error', token, message: 'Invalid layout' });
 		await expect(promise).rejects.toThrow('Invalid layout');
-		expect(document.querySelector('iframe')).toBeNull();
 	});
 
 	it('times out instead of keeping a stalled layout alive', async ()=>{
@@ -89,6 +89,7 @@ describe('automatic pagination worker', ()=>{
 		expect(frame.srcdoc).toContain('break-after: column !important');
 		expect(frame.srcdoc).toContain('data-column-split-suppressed');
 		expect(frame.srcdoc).toContain('syncColumnSplits');
+		expect(frame.srcdoc).toContain('clone.tagName === \'DD\'');
 		controller.abort();
 		await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
 	});

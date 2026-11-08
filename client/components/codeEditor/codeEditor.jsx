@@ -48,6 +48,7 @@ import { generalKeymap, markdownKeymap, cssKeymap, formatCSS } from './extension
 import foldOnPages from './extensions/customFolding.js';
 import { customHighlightStyle, customHighlightPlugin } from './extensions/customHighlight.js';
 import { legacyCustomHighlightStyle } from './extensions/legacyCustomHighlight.js';
+import { imageDrop } from './extensions/imageDrop.js';
 
 const PAGEBREAK_REGEX_V3 = /^(?=\\page(?:break)?(?: *{[^\n{}]*})?$)/m;
 
@@ -237,6 +238,7 @@ const CodeEditor = forwardRef(
 				crosshairCursor(),
 				EditorState.allowMultipleSelections.of(true),
 				dropCursor(),
+				...(tab === 'brewText' ? [imageDrop] : []),
 				programmaticCursorLineField,
 			];
 		};
