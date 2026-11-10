@@ -16,8 +16,8 @@ const OUTPUT_CSS = `
 .automaticPages .hb-auto-source .columnSplit[data-column-split-suppressed="true"] { display: none !important; break-after: auto !important; -webkit-column-break-after: auto !important; -moz-column-break-after: auto !important; }
 .automaticPages .pagedjs_pagebox > .pagedjs_area > .pagedjs_page_content,
 .automaticPages .pagedjs_page_content { height: 100%; position: static !important; }
-.automaticPages .pagedjs_pagebox > .pagedjs_area > .pagedjs_page_content:has(.bottomArtwork),
-.automaticPages .pagedjs_page_content:has(.bottomArtwork) { position: relative !important; }
+.automaticPages .pagedjs_pagebox > .pagedjs_area > .pagedjs_page_content:has(.bottomArtwork, .topArtwork),
+.automaticPages .pagedjs_page_content:has(.bottomArtwork, .topArtwork) { position: relative !important; }
 .automaticPages .pagedjs_page_content:has(.frontCover, .insideCover, .backCover, .partCover),
 .automaticPages .page:has(.frontCover, .insideCover, .backCover, .partCover) .pagedjs_page_content { columns: 1 !important; }
 .automaticPages .page:has(.partCover) { --pagedjs-margin-top: 0px !important; }
@@ -98,7 +98,7 @@ const parseHtmlIntoBlocks = (doc, rawHtml)=>{
 			chunkRelOffset,
 			isHeading      : /^H[1-6]$/.test(el.tagName),
 			isColSplit     : el.classList.contains('columnSplit'),
-			isArtwork      : el.classList.contains('bottomArtwork'),
+			isArtwork      : el.matches('.bottomArtwork, .topArtwork'),
 		};
 	});
 };
@@ -242,7 +242,7 @@ const inspectPageStart = (pageNode, prevPageNode, blocks)=>{
 	}
 	let firstEl = null;
 	for (const child of wrapper.children) {
-		if(child.dataset.hbBlock !== undefined && !child.classList.contains('bottomArtwork')) {
+		if(child.dataset.hbBlock !== undefined && !child.matches('.bottomArtwork, .topArtwork')) {
 			firstEl = child;
 			break;
 		}

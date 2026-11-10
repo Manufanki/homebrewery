@@ -84,6 +84,13 @@ Existing explicit page and column breaks remain supported. Paragraphs, long
 tables, and oversized stat blocks can continue across generated pages; blocks
 are kept together when they fit. Printing waits for the latest layout to finish.
 
+Use `![Artwork](assets/art.png) {topArtwork}` or
+`![Artwork](assets/art.png) {bottomArtwork}` to anchor an image above or below
+both text columns. Each keyword makes the image full-width, preserves its aspect
+ratio, and reserves its height plus a text clearance gap. The same keywords work
+on image-containing blocks. Artwork that leaves no room for text reports a layout
+error rather than overlapping the text.
+
 Custom cover designs, absolute-positioned artwork, and page-specific selectors
 can require layout adjustments. Review the generated preview before exporting.
 

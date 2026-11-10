@@ -93,4 +93,16 @@ describe('automatic pagination worker', ()=>{
 		controller.abort();
 		await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
 	});
+
+	it('flows wide TOCs through page columns instead of nesting an unbreakable column spanner', async ()=>{
+		const controller = new AbortController();
+		const promise = paginateAutomatically({ ...settings, signal: controller.signal });
+		const script = document.querySelector('iframe').srcdoc;
+		expect(script).toContain('.page .toc { break-inside: auto !important; -webkit-column-break-inside: auto !important; }');
+		expect(script).toContain('.page .toc.wide { column-span: none !important; columns: auto !important; width: auto !important; }');
+		expect(script).toContain('.page .toc li { break-inside: avoid; -webkit-column-break-inside: avoid; }');
+		expect(script).toContain('.page .toc :is(h3, h4) { break-after: auto !important; -webkit-column-break-after: auto !important; }');
+		controller.abort();
+		await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+	});
 });
