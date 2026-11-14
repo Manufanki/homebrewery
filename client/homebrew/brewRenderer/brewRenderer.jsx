@@ -21,6 +21,7 @@ import HeaderNav from './headerNav/headerNav.jsx';
 import safeHTML from './safeHTML.js';
 import AutomaticPages from './automaticPages.jsx';
 import { markSourceBlocks, splitIntoPaginationChunks } from './sourceMarkers.js';
+import PreviewReader from './previewReader.jsx';
 
 const PAGEBREAK_REGEX_V3 = /^(?=\\page(?:break)?(?: *{[^\n{}]*})?$)/m;
 const PAGEBREAK_REGEX_LEGACY = /\\page(?:break)?/m;
@@ -105,6 +106,7 @@ const BrewRenderer = (props)=>{
 	};
 
 	const pagesRef = useRef(null);
+	const pagesViewportRef = useRef(null);
 
 	const [visiblePages, setVisiblePages] = useState([]);
 	const [centerPage, setCenterPage] = useState(1);
@@ -361,13 +363,53 @@ const BrewRenderer = (props)=>{
 		document.dispatchEvent(new MouseEvent('click'));
 	};
 
+	const handlePreviewLink = (event)=>{
+		if(event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+		const link = event.target.closest('a[href]');
+		const href = link?.getAttribute('href');
+		if(!href || !href.startsWith('#') || href === '#') return;
+		event.preventDefault();
+		const pageNumber = /^#p(\d+)$/.exec(href);
+		const title = link.closest('.toc') && link.children.length > 1 ? link.children[0].textContent.trim() : '';
+		const doc = link.ownerDocument;
+		const headings = title && pageNumber ? [...doc.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter((heading)=>{
+			return !heading.closest('.toc') && heading.textContent.trim() === title;
+		}) : [];
+		headings.sort((first, second)=>{
+			const distance = (heading)=>Math.abs(Number(heading.closest('.page')?.id.slice(1) || 0) - Number(pageNumber[1]));
+			return distance(first) - distance(second);
+		});
+		const destination = headings[0]?.closest('.page')?.id ? `#${headings[0].closest('.page').id}` : href;
+		if(window.location.hash !== destination) window.history.pushState(null, '', destination);
+		if(headings.length) headings[0].scrollIntoView({ behavior: 'smooth', block: 'start' });
+		else scrollToHash(href);
+	};
+
 	const handleDisplayOptionsChange = (newDisplayOptions)=>{
 		setDisplayOptions(newDisplayOptions);
 		localStorage.setItem(TOOLBAR_STATE_KEY, JSON.stringify(newDisplayOptions));
 	};
 
+	useEffect(()=>{
+		const pages = pagesRef.current;
+		const viewport = pagesViewportRef.current;
+		if(!automatic || !pages || !viewport) return;
+		const resize = ()=>{ viewport.style.height = `${pages.offsetHeight * displayOptions.zoomLevel / 100}px`; };
+		const observer = new ResizeObserver(resize);
+		observer.observe(pages);
+		resize();
+		return ()=>{
+			observer.disconnect();
+			viewport.style.height = '';
+		};
+	}, [automatic, displayOptions.zoomLevel, state.isMounted]);
+
 	const pagesStyle = {
-		zoom      : `${displayOptions.zoomLevel}%`,
+		...(automatic ? {
+			width           : `${10000 / displayOptions.zoomLevel}%`,
+			transform       : `scale(${displayOptions.zoomLevel / 100})`,
+			transformOrigin : 'top left',
+		} : { zoom: `${displayOptions.zoomLevel}%` }),
 		columnGap : `${displayOptions.columnGap}px`,
 		rowGap    : `${displayOptions.rowGap}px`
 	};
@@ -399,6 +441,7 @@ const BrewRenderer = (props)=>{
 			</div>
 
 			<ToolBar displayOptions={displayOptions} onDisplayOptionsChange={handleDisplayOptionsChange} visiblePages={visiblePages.length > 0 ? visiblePages : [centerPage]} totalPages={automatic ? pageCount : rawPages.length} headerState={headerState} setHeaderState={setHeaderState}/>
+			{global.config?.fileMode && <PreviewReader pagesRef={pagesRef} ready={state.isMounted} revision={`${props.text}\n${props.style}`} />}
 
 			{/*render in iFrame so broken code doesn't crash the site.*/}
 			<Frame id='BrewRenderer'  title='Rendered Brew Content' initialContent={global.config?.fileMode ? INITIAL_CONTENT.replace('<base target="_top">', `<base target="_top" href="${global.config.assetBase}">`) : INITIAL_CONTENT}
@@ -409,6 +452,7 @@ const BrewRenderer = (props)=>{
 			>
 				<div className='brewRenderer'
 					onKeyDown={handleControlKeys}
+					onClick={handlePreviewLink}
 					tabIndex={-1}
 				>
 
@@ -417,8 +461,10 @@ const BrewRenderer = (props)=>{
 						&&
 						<>
 							{renderedStyle}
-							<div className={`pages ${displayOptions.startOnRight ? 'recto' : 'verso'}	${displayOptions.spread}`} lang={`${props.lang || 'en'}`} style={pagesStyle} ref={pagesRef}>
-								{automatic ? <AutomaticPages pages={renderedPages} css={`${props.themeBundle?.styles?.join('\n') || '@import url("/themes/V3/Blank/style.css");'}\n${props.style || ''}`} onPageCount={handlePageCount} onVisibilityChange={handlePageVisibilityChange} onStatus={setPaginationStatus} /> : renderedPages}
+							<div className='pagesViewport' ref={pagesViewportRef}>
+								<div className={`pages ${displayOptions.startOnRight ? 'recto' : 'verso'}	${displayOptions.spread}`} lang={`${props.lang || 'en'}`} style={pagesStyle} ref={pagesRef}>
+									{automatic ? <AutomaticPages pages={renderedPages} css={`${props.themeBundle?.styles?.join('\n') || '@import url("/themes/V3/Blank/style.css");'}\n${props.style || ''}`} onPageCount={handlePageCount} onVisibilityChange={handlePageVisibilityChange} onStatus={setPaginationStatus} /> : renderedPages}
+								</div>
 							</div>
 						</>
 					}
