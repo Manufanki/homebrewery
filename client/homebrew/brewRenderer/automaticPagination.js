@@ -45,7 +45,8 @@ function paginationWorker(bottomArtworkSpace, normalizePageArtwork) {
 			})));
 			source.querySelectorAll('.bottomArtwork, .topArtwork').forEach((artwork)=>{
 				const image = artwork.querySelector('img');
-				if(!image?.naturalWidth || !image.naturalHeight) throw new Error('Page artwork could not be loaded.');
+				if(!image) return;
+				if(!image.naturalWidth || !image.naturalHeight) throw new Error('Page artwork could not be loaded.');
 				artwork.dataset.artworkWidth = image.naturalWidth;
 				artwork.dataset.artworkHeight = image.naturalHeight;
 			});
@@ -210,6 +211,12 @@ function paginationWorker(bottomArtworkSpace, normalizePageArtwork) {
 			};
 			const artworkSelector = '.bottomArtwork, .topArtwork';
 			const hasPageArtwork = Boolean(source.querySelector(artworkSelector));
+			const artworkSize = (artwork, boundsWidth, gap = 12)=>{
+				const imgWidth = Number(artwork.dataset.artworkWidth);
+				const imgHeight = Number(artwork.dataset.artworkHeight);
+				if(imgWidth && imgHeight) return imgWidth > 0 ? boundsWidth * imgHeight / imgWidth + gap : 0;
+				return artwork.getBoundingClientRect().height + gap;
+			};
 			const reservePageArtwork = (wrapper, layout)=>{
 				if(!hasPageArtwork) return;
 				const artworks = [...wrapper.querySelectorAll(artworkSelector)];
@@ -220,11 +227,8 @@ function paginationWorker(bottomArtworkSpace, normalizePageArtwork) {
 					layout.artworkBounds = { top: bounds.top, left: bounds.left, right: bounds.right, bottom: bounds.bottom, width: bounds.width, height: bounds.height, x: bounds.x, y: bounds.y };
 				}
 				const bounds = layout.artworkBounds;
-				const sizes = artworks.map((artwork)=>{
-					return { width: Number(artwork.dataset.artworkWidth), height: Number(artwork.dataset.artworkHeight) };
-				});
-				const reserved = bottomArtworkSpace(bounds.width, sizes);
-				const topReserved = bottomArtworkSpace(bounds.width, sizes.filter((size, index)=>artworks[index].classList.contains('topArtwork')));
+				const reserved = artworks.reduce((total, artwork)=>total + artworkSize(artwork, bounds.width), 0);
+				const topReserved = artworks.filter((artwork)=>artwork.classList.contains('topArtwork')).reduce((total, artwork)=>total + artworkSize(artwork, bounds.width), 0);
 				if(reserved >= bounds.height - 48) throw new Error('Page artwork is too tall for the printable page.');
 				wrapper.style.setProperty('height', `${bounds.height - reserved}px`, 'important');
 				const pageContent = wrapper.closest('.pagedjs_page_content') || wrapper;
@@ -234,13 +238,14 @@ function paginationWorker(bottomArtworkSpace, normalizePageArtwork) {
 				layout.artworkReservedCount = artworks.length;
 				let bottomOffset = -(reserved - topReserved);
 				let topOffset = -topReserved;
-				artworks.forEach((artwork, index)=>{
+				artworks.forEach((artwork)=>{
 					const isTop = artwork.classList.contains('topArtwork');
 					artwork.style.setProperty(isTop ? 'top' : 'bottom', `${isTop ? topOffset : bottomOffset}px`);
 					artwork.style.setProperty(isTop ? 'bottom' : 'top', 'auto');
 					artwork.style.setProperty('width', `${bounds.width}px`, 'important');
-					if(isTop) topOffset += bottomArtworkSpace(bounds.width, [sizes[index]]);
-					else bottomOffset += bottomArtworkSpace(bounds.width, [sizes[index]]);
+					const size = artworkSize(artwork, bounds.width);
+					if(isTop) topOffset += size;
+					else bottomOffset += size;
 				});
 			};
 			const syncColumnSplits = (wrapper, bounds)=>{
