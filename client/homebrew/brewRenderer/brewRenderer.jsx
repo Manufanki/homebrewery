@@ -1,6 +1,7 @@
 /*eslint max-lines: ["warn", {"max": 300, "skipBlankLines": true, "skipComments": true}]*/
 import brewRendererStylesUrl from './brewRenderer.less?url';
 import headerNavStylesUrl from './headerNav/headerNav.less?url';
+import imageEditorStylesUrl from './imageEditor/imageEditor.less?url';
 import './brewRenderer.less';
 import React, { useState, useRef, useMemo, useEffect } from 'react';
 import _ from 'lodash';
@@ -18,6 +19,7 @@ import dedent from 'dedent';
 import { printCurrentBrew } from '@shared/helpers.js';
 
 import HeaderNav from './headerNav/headerNav.jsx';
+import ImageEditor from './imageEditor/imageEditor.jsx';
 import safeHTML from './safeHTML.js';
 import AutomaticPages from './automaticPages.jsx';
 import { markSourceBlocks, splitIntoPaginationChunks } from './sourceMarkers.js';
@@ -35,6 +37,7 @@ const INITIAL_CONTENT = dedent`
 	<link href='/homebrew/bundle.css' type="text/css" rel='stylesheet' />
 	<link href="${brewRendererStylesUrl}" rel="stylesheet" />
 	<link href="${headerNavStylesUrl}" rel="stylesheet" />
+	<link href="${imageEditorStylesUrl}" rel="stylesheet" />
 	<base target="_top">
 	</head><body style='overflow: hidden'><div></div></body></html>`;
 
@@ -470,6 +473,7 @@ const BrewRenderer = (props)=>{
 					}
 				</div>
 				{headerState ? <HeaderNav ref={pagesRef} /> : <></>}
+				{props.onImageStyleChange && <ImageEditor onImageStyleChange={props.onImageStyleChange} />}
 			</Frame>
 		</>
 	);

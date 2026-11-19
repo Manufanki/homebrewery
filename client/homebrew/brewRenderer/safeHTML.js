@@ -47,8 +47,9 @@ function safeHTML(htmlString) {
 		if(element.localName === 'img') {
 			const sibling = element.nextSibling;
 			const attributeBlock = sibling?.nodeType === 3 ? /^\s*{([^{}\n]+)}/.exec(sibling.textContent) : null;
-			if(attributeBlock && /(?:^|,)\s*blendmode\s*:/i.test(attributeBlock[1]) &&
-				/^[\w-]+\s*:\s*[\w.%+-]+\s*(?:,\s*[\w-]+\s*:\s*[\w.%+-]+\s*)*$/.test(attributeBlock[1])) {
+			// Apply attribute block if it contains valid CSS properties (with or without blendmode).
+			// Format: key:value,key:value
+			if(attributeBlock && /^[\w-]+\s*:\s*[\w.%+-]+\s*(?:,\s*[\w-]+\s*:\s*[\w.%+-]+\s*)*$/.test(attributeBlock[1])) {
 				const declarations = attributeBlock[1].split(',').map((declaration)=>declaration.trim()).join(';');
 				const existing = element.getAttribute('style') || '';
 				element.setAttribute('style', `${existing}${existing.trim().endsWith(';') ? '' : ';'}${declarations};`);

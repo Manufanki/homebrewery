@@ -43,6 +43,19 @@ test('Image blendmode syntax in code remains literal', function() {
 	expect(safeHTML(hbfm.render(source))).toContain('{width:319px,height:299px,blendmode: multiply}');
 });
 
+test('Image attribute block without blendmode applies styles correctly', function() {
+	const source = `![Artwork](assets/image.png){width:134px,height:210px,position:absolute,left:441px,top:442px}`;
+	const rendered = safeHTML(hbfm.render(source));
+	const holder = document.createElement('div');
+	holder.innerHTML = rendered;
+	const image = holder.querySelector('img');
+	expect(image.style.width).toBe('134px');
+	expect(image.style.height).toBe('210px');
+	expect(image.style.position).toBe('absolute');
+	expect(image.style.left).toBe('441px');
+	expect(image.style.top).toBe('442px');
+});
+
 test('Exit if no document', function() {
 	const doc = document;
 	document = undefined;

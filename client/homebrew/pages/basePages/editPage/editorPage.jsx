@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useEffectEvent, useRef } from 'react';
+import React, { useState, useEffect, useEffectEvent, useRef, useCallback } from 'react';
 import { printCurrentBrew, fetchThemeBundle } from '@shared/helpers.js';
 import _                                      from 'lodash';
 import { hbfm }                               from 'marked-hbfm';
@@ -10,6 +10,7 @@ import SplitPane        from '@components/splitPane/splitPane.jsx';
 import Editor           from '../../../editor/editor.jsx';
 import BrewRenderer     from '../../../brewRenderer/brewRenderer.jsx';
 import LockNotification from '../../editPage/lockNotification/lockNotification.jsx';
+import { applyImageStyleToSource } from '../../../utils/imageStylePatcher.js';
 const Meta = Headtags.Meta;
 
 //===---- Navbar
@@ -271,6 +272,17 @@ const EditorPage = (props)=>{
 		setWarnUnsavedChanges(autoSaveEnabled);
 	};
 
+	// Called when the user resizes/repositions an image in the preview pane.
+	// Patches the inline style attributes back into brew.text so changes persist.
+	const handleImageStyleChange = useCallback((update)=>{
+		setCurrentBrew((prev)=>{
+			const newText = applyImageStyleToSource(prev.text, update);
+			if(newText === prev.text) return prev;
+			if(useLocalStorage) localStorage.setItem(BREWKEY, newText);
+			return { ...prev, text: newText };
+		});
+	}, [useLocalStorage]);
+
 	const clearError = ()=>{
 		setError(null);
 		setIsSaving(false);
@@ -525,6 +537,7 @@ const EditorPage = (props)=>{
 						onPageCountChange={(count)=>{ renderedPageCount.current = count; }}
 						currentEditorCursorPageNum={currentEditorCursorPageNum}
 						allowPrint={true} //TODO: candidate for cleanup in brewRenderer. Homepage only place where allowPrint = false. Vote OK to allow print everywhere
+							onImageStyleChange={handleImageStyleChange}
 					/>
 				</SplitPane>
 			</div>
