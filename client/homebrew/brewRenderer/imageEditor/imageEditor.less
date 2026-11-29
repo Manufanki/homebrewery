@@ -79,6 +79,22 @@
 	z-index : 999;
 }
 
+.imageEditorGhost {
+	z-index        : 10001;
+	opacity        : 0.55;
+	outline        : 2px dashed #3b82f6;
+	pointer-events : none;
+}
+
+.imageEditorDropLine {
+	z-index        : 10002;
+	height         : 4px;
+	background     : #3b82f6;
+	border-radius  : 2px;
+	box-shadow     : 0 0 4px rgba(59, 130, 246, 0.8);
+	pointer-events : none;
+}
+
 .imageEditorDragCapture {
 	position       : fixed;
 	top            : 0;

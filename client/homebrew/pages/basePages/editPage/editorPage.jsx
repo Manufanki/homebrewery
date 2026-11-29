@@ -11,6 +11,7 @@ import Editor           from '../../../editor/editor.jsx';
 import BrewRenderer     from '../../../brewRenderer/brewRenderer.jsx';
 import LockNotification from '../../editPage/lockNotification/lockNotification.jsx';
 import { applyImageStyleToSource } from '../../../utils/imageStylePatcher.js';
+import { moveImageInSource } from '../../../utils/imageMover.js';
 const Meta = Headtags.Meta;
 
 //===---- Navbar
@@ -283,6 +284,17 @@ const EditorPage = (props)=>{
 		});
 	}, [useLocalStorage]);
 
+	// Called when the user drags an image in normal flow to another place in the preview.
+	// Moves the image's markup in brew.text to before/after the block it was dropped on.
+	const handleImageMove = useCallback((move)=>{
+		setCurrentBrew((prev)=>{
+			const newText = moveImageInSource(prev.text, move);
+			if(newText === prev.text) return prev;
+			if(useLocalStorage) localStorage.setItem(BREWKEY, newText);
+			return { ...prev, text: newText };
+		});
+	}, [useLocalStorage]);
+
 	const clearError = ()=>{
 		setError(null);
 		setIsSaving(false);
@@ -538,6 +550,7 @@ const EditorPage = (props)=>{
 						currentEditorCursorPageNum={currentEditorCursorPageNum}
 						allowPrint={true} //TODO: candidate for cleanup in brewRenderer. Homepage only place where allowPrint = false. Vote OK to allow print everywhere
 							onImageStyleChange={handleImageStyleChange}
+							onImageMove={handleImageMove}
 					/>
 				</SplitPane>
 			</div>

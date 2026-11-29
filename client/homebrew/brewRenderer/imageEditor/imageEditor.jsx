@@ -48,13 +48,42 @@ const getAbsoluteOffset = (img, win)=>{
 	return { left: img.offsetLeft - marginLeft, top: img.offsetTop - marginTop };
 };
 
-// Find the closest ancestor element that carries a source offset marker.
+// Find the top-level source block containing `node` and its start offset in the brew text.
+// Automatic pagination stores the offset on the block itself (data-hb-src); the classic
+// renderer puts a hidden .hbSourceMarker span right before the block instead.
+const getSourceBlock = (node)=>{
+	for (let el = node; el && el.nodeType === 1 && !el.classList.contains('page'); el = el.parentElement) {
+		if(el.dataset.hbSrc !== undefined && !el.classList.contains('hbSourceMarker'))
+			return { el, offset: Number(el.dataset.hbSrc) };
+		const prev = el.previousElementSibling;
+		if(prev && prev.classList.contains('hbSourceMarker'))
+			return { el, offset: Number(prev.dataset.hbSrc) };
+	}
+	return null;
+};
+
 const getSourceOffset = (img)=>{
-	let el = img;
-	while(el) {
-		const src = el.dataset && el.dataset.hbSrc;
-		if(src !== undefined) return Number(src);
-		el = el.parentElement;
+	const block = getSourceBlock(img);
+	return block ? block.offset : null;
+};
+
+// Where a flow image dragged to (x, y) would be dropped: before or after the block under
+// the pointer. Returns the target offset plus a screen rect for the drop indicator line.
+const findDropTarget = (doc, x, y, img)=>{
+	const ownBlock = getSourceBlock(img);
+	for (const el of doc.elementsFromPoint(x, y)) {
+		if(el.closest('.imageEditorOverlay') || !el.closest('.pages')) continue;
+		const block = getSourceBlock(el);
+		if(!block) continue;
+		const rect = block.el.getBoundingClientRect();
+		const placement = y < rect.top + rect.height / 2 ? 'before' : 'after';
+		const isOwn = ownBlock && block.el === ownBlock.el;
+		return {
+			targetOffset : block.offset,
+			placement,
+			isOwn,
+			line         : { left: rect.left, width: rect.width, top: placement === 'before' ? rect.top : rect.bottom },
+		};
 	}
 	return null;
 };
@@ -75,12 +104,15 @@ const findImageAtPoint = (doc, e)=>{
 
 // The ImageEditor renders inside the Frame (iframe) as a fixed-position overlay.
 // It always renders a root div so ownerDocument is available for event registration.
-const ImageEditor = ({ onImageStyleChange })=>{
+const ImageEditor = ({ onImageStyleChange, onImageMove })=>{
 	const [selectedImg, setSelectedImg] = useState(null);
 	const [imgRect, setImgRect] = useState(null);
 	const [positionMode, setPositionMode] = useState('relative');
 	const [isDragging, setIsDragging] = useState(false);
 	const [activeHandle, setActiveHandle] = useState(null);
+	// While dragging a flow image: where it would land, and how far the ghost has moved.
+	const [dropTarget, setDropTarget] = useState(null);
+	const [ghostOffset, setGhostOffset] = useState(null);
 
 	const dragState = useRef(null);
 	const rootRef = useRef(null);
@@ -206,14 +238,20 @@ const ImageEditor = ({ onImageStyleChange })=>{
 		};
 	}, [selectedImg, imgRect]);
 
-	// ----- Move drag (absolute positioning mode) -----
+	// ----- Move drag -----
+	// Absolute images move freely (left/top); flow images are reordered in the markdown.
 	const handleMoveStart = useCallback((e)=>{
-		if(!selectedImg || !imgRect || positionMode !== 'absolute') return;
+		if(!selectedImg || !imgRect) return;
 		if(e.target.closest && (e.target.closest('.imageEditorHandle') || e.target.closest('.imageEditorToolbar'))) return;
 
 		e.preventDefault();
 		e.stopPropagation();
 		setIsDragging(true);
+
+		if(positionMode !== 'absolute') {
+			dragState.current = { type: 'reorder', startX: e.clientX, startY: e.clientY, scale: 1, moved: false, target: null };
+			return;
+		}
 
 		const { left: origLeft, top: origTop } = getAbsoluteOffset(selectedImg, getWin());
 
@@ -277,13 +315,32 @@ const ImageEditor = ({ onImageStyleChange })=>{
 				selectedImg.style.top  = `${Math.round(state.origTop + dy)}px`;
 				updateRect(selectedImg);
 			}
+
+			if(state.type === 'reorder') {
+				const target = findDropTarget(doc, e.clientX, e.clientY, selectedImg);
+				state.target = target && !target.isOwn ? target : null;
+				setDropTarget(state.target);
+				setGhostOffset({ x: e.clientX - state.startX, y: e.clientY - state.startY });
+			}
 		};
 
 		const handleMouseUp = ()=>{
 			const state = dragState.current;
 			// Only commit real drags; a plain click on a handle/move zone must not rewrite the source.
 			if(state && state.moved && selectedImg && selectedImg.isConnected) {
-				if(state.type === 'resize') {
+				if(state.type === 'reorder') {
+					if(state.target && onImageMove) {
+						onImageMove({
+							srcOffset    : getSourceOffset(selectedImg),
+							src          : selectedImg.getAttribute('src'),
+							targetOffset : state.target.targetOffset,
+							placement    : state.target.placement,
+						});
+						// The preview re-renders from the new source; this node is about to go stale.
+						setSelectedImg(null);
+						setImgRect(null);
+					}
+				} else if(state.type === 'resize') {
 					// Only the size changed; leave position/left/top in the source untouched.
 					applyChanges(selectedImg, { width: selectedImg.offsetWidth, height: selectedImg.offsetHeight });
 				} else {
@@ -295,6 +352,8 @@ const ImageEditor = ({ onImageStyleChange })=>{
 			}
 			setIsDragging(false);
 			setActiveHandle(null);
+			setDropTarget(null);
+			setGhostOffset(null);
 			dragState.current = null;
 		};
 
@@ -304,7 +363,7 @@ const ImageEditor = ({ onImageStyleChange })=>{
 			doc.removeEventListener('mousemove', handleMouseMove);
 			doc.removeEventListener('mouseup', handleMouseUp);
 		};
-	}, [isDragging, selectedImg, getDoc, applyChanges, updateRect]);
+	}, [isDragging, selectedImg, getDoc, applyChanges, updateRect, onImageMove]);
 
 	// ----- Position mode toggle -----
 	const togglePositionMode = useCallback(()=>{
@@ -379,12 +438,34 @@ const ImageEditor = ({ onImageStyleChange })=>{
 				))}
 			</div>
 
-			{/* Transparent move zone over the image (absolute mode only) */}
-			{positionMode === 'absolute' && !isDragging && (
+			{/* Transparent move zone over the image: free move (absolute) or reorder (flow) */}
+			{(positionMode === 'absolute' || onImageMove) && !isDragging && (
 				<div
 					className='imageEditorMoveZone'
-					style={{ ...boxStyle, pointerEvents: 'auto', cursor: 'move' }}
+					style={{ ...boxStyle, pointerEvents: 'auto', cursor: positionMode === 'absolute' ? 'move' : 'grab' }}
+					title={positionMode === 'absolute' ? 'Drag to move' : 'Drag to move this image to another place in the text'}
 					onMouseDown={handleMoveStart}
+				/>
+			)}
+
+			{/* Reorder feedback: a ghost following the pointer and a line where the image will land */}
+			{ghostOffset && (
+				<img
+					className='imageEditorGhost'
+					src={selectedImg.currentSrc || selectedImg.src}
+					alt=''
+					style={{ ...boxStyle, transform: `translate(${ghostOffset.x}px, ${ghostOffset.y}px)` }}
+				/>
+			)}
+			{dropTarget && (
+				<div
+					className='imageEditorDropLine'
+					style={{
+						position : 'fixed',
+						left     : `${dropTarget.line.left}px`,
+						top      : `${dropTarget.line.top - 2}px`,
+						width    : `${dropTarget.line.width}px`,
+					}}
 				/>
 			)}
 
