@@ -473,7 +473,7 @@ const BrewRenderer = (props)=>{
 					}
 				</div>
 				{headerState ? <HeaderNav ref={pagesRef} /> : <></>}
-				{props.onImageStyleChange && <ImageEditor onImageStyleChange={props.onImageStyleChange} onImageMove={props.onImageMove} />}
+				{props.onImageStyleChange && <ImageEditor onImageStyleChange={props.onImageStyleChange} onImageMove={props.onImageMove} onImageMask={props.onImageMask} />}
 			</Frame>
 		</>
 	);

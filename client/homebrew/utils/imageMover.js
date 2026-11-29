@@ -32,7 +32,7 @@ export function findImageMarkup(text, srcOffset, src) {
 
 // The range to cut out so the image leaves no gap: its whole line when it stands alone,
 // otherwise just the markup (plus one neighbouring space for inline images).
-function removalRange(text, image) {
+export function removalRange(text, image) {
 	const lineStart = text.lastIndexOf('\n', image.start - 1) + 1;
 	const nextNewline = text.indexOf('\n', image.end);
 	const lineEnd = nextNewline < 0 ? text.length : nextNewline;

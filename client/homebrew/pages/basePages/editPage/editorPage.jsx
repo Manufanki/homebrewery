@@ -12,6 +12,7 @@ import BrewRenderer     from '../../../brewRenderer/brewRenderer.jsx';
 import LockNotification from '../../editPage/lockNotification/lockNotification.jsx';
 import { applyImageStyleToSource } from '../../../utils/imageStylePatcher.js';
 import { moveImageInSource } from '../../../utils/imageMover.js';
+import { applyImageMaskToSource } from '../../../utils/imageMask.js';
 const Meta = Headtags.Meta;
 
 //===---- Navbar
@@ -278,6 +279,16 @@ const EditorPage = (props)=>{
 	const handleImageStyleChange = useCallback((update)=>{
 		setCurrentBrew((prev)=>{
 			const newText = applyImageStyleToSource(prev.text, update);
+			if(newText === prev.text) return prev;
+			if(useLocalStorage) localStorage.setItem(BREWKEY, newText);
+			return { ...prev, text: newText };
+		});
+	}, [useLocalStorage]);
+
+	// Called when the user picks a watercolor edge/corner mask (or removes it) for an image.
+	const handleImageMask = useCallback((change)=>{
+		setCurrentBrew((prev)=>{
+			const newText = applyImageMaskToSource(prev.text, change);
 			if(newText === prev.text) return prev;
 			if(useLocalStorage) localStorage.setItem(BREWKEY, newText);
 			return { ...prev, text: newText };
@@ -551,6 +562,7 @@ const EditorPage = (props)=>{
 						allowPrint={true} //TODO: candidate for cleanup in brewRenderer. Homepage only place where allowPrint = false. Vote OK to allow print everywhere
 							onImageStyleChange={handleImageStyleChange}
 							onImageMove={handleImageMove}
+							onImageMask={handleImageMask}
 					/>
 				</SplitPane>
 			</div>

@@ -102,9 +102,95 @@ const findImageAtPoint = (doc, e)=>{
 		.find((el)=>el.tagName === 'IMG' && el.closest('.pages') && !el.closest('.imageEditorOverlay')) || null;
 };
 
+// Blend modes accepted by safeHTML's `blendmode` attribute ('add' becomes plus-lighter).
+const BLEND_MODES = [
+	'normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn',
+	'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity', 'add',
+];
+
+const EDGE_OPTIONS = [
+	{ label: 'Top', side: 'top', icon: 'position-top' },
+	{ label: 'Right', side: 'right', icon: 'position-right' },
+	{ label: 'Bottom', side: 'bottom', icon: 'position-bottom' },
+	{ label: 'Left', side: 'left', icon: 'position-left' },
+];
+const CORNER_OPTIONS = [
+	{ label: 'Top-Left', y: 'top', x: 'left', icon: 'position-top-left' },
+	{ label: 'Top-Right', y: 'top', x: 'right', icon: 'position-top-right' },
+	{ label: 'Bottom-Left', y: 'bottom', x: 'left', icon: 'position-bottom-left' },
+	{ label: 'Bottom-Right', y: 'bottom', x: 'right', icon: 'position-bottom-right' },
+];
+const EDGE_SIDE_BY_ROTATION = { 0: 'bottom', 180: 'top', 90: 'left', 270: 'right' };
+
+// Which watercolor mask (if any) the image currently sits in, read from the rendered block.
+const getMaskInfo = (img)=>{
+	const wrapper = img.closest('[class*="imageMask"]');
+	const match = wrapper && /imageMask(Edge|Corner|Center)/.exec(wrapper.className);
+	if(!match) return null;
+	const type = match[1].toLowerCase();
+	const prop = (name)=>wrapper.style.getPropertyValue(`--${name}`).trim();
+	if(type === 'edge') return { type, side: EDGE_SIDE_BY_ROTATION[Number(prop('rotation') || 0)] || 'bottom' };
+	if(type === 'corner') return { type, x: prop('offsetX').startsWith('-') ? 'left' : 'right', y: prop('offsetY').startsWith('-') ? 'bottom' : 'top' };
+	return { type };
+};
+
+const getBlendMode = (img, win)=>{
+	const mode = (win && win.getComputedStyle(img).mixBlendMode) || 'normal';
+	return mode === 'plus-lighter' ? 'add' : mode;
+};
+
+// Intersection of two viewport rects (rect: left/top/width/height, bounds: left/top/right/bottom).
+const clipRect = (rect, bounds)=>{
+	const left = Math.max(rect.left, bounds.left);
+	const top = Math.max(rect.top, bounds.top);
+	const right = Math.min(rect.left + rect.width, bounds.right);
+	const bottom = Math.min(rect.top + rect.height, bounds.bottom);
+	return { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+};
+
+const TOOLBAR_HEIGHT = 30;
+const TOOLBAR_WIDTH = 440;   // approximate, used to keep it on screen
+const MENU_WIDTH = 440;      // menu + submenu
+
+// The preview's own toolbar (zoom, page number…) lives in the parent document and is drawn
+// over the top of this iframe. Return how many iframe pixels it covers.
+const getCoveredTop = (win)=>{
+	try {
+		const frame = win && win.frameElement;
+		const toolbar = frame && frame.ownerDocument.getElementById('preview-toolbar');
+		if(!toolbar) return 0;
+		return Math.max(0, toolbar.getBoundingClientRect().bottom - frame.getBoundingClientRect().top);
+	} catch { return 0; }
+};
+
+// The part of the iframe viewport the user can actually see and click.
+const getVisibleBounds = (win)=>({
+	left   : 0,
+	top    : getCoveredTop(win),
+	right  : (win && win.innerWidth) || 1200,
+	bottom : (win && win.innerHeight) || 800,
+});
+
+// Keep the toolbar visible: above the image when there is room, otherwise inside its top
+// edge, and never past the viewport's left/right edges. Flip submenus left near the right edge.
+const placeToolbar = (box, win)=>{
+	const visible = getVisibleBounds(win);
+	const viewWidth = visible.right;
+	let top = box.top - TOOLBAR_HEIGHT - 2;
+	if(top < visible.top + 4) top = Math.min(Math.max(box.top, visible.top) + 4, visible.bottom - TOOLBAR_HEIGHT - 4);
+	const left = Math.max(4, Math.min(box.left, viewWidth - TOOLBAR_WIDTH));
+	return {
+		flip  : left + MENU_WIDTH > viewWidth,
+		style : { position: 'fixed', top: `${top}px`, left: `${left}px`, pointerEvents: 'auto' },
+	};
+};
+
+const RESELECT_WINDOW_MS = 3000;
+const RESELECT_TICK_MS = 120;
+
 // The ImageEditor renders inside the Frame (iframe) as a fixed-position overlay.
 // It always renders a root div so ownerDocument is available for event registration.
-const ImageEditor = ({ onImageStyleChange, onImageMove })=>{
+const ImageEditor = ({ onImageStyleChange, onImageMove, onImageMask })=>{
 	const [selectedImg, setSelectedImg] = useState(null);
 	const [imgRect, setImgRect] = useState(null);
 	const [positionMode, setPositionMode] = useState('relative');
@@ -113,13 +199,21 @@ const ImageEditor = ({ onImageStyleChange, onImageMove })=>{
 	// While dragging a flow image: where it would land, and how far the ghost has moved.
 	const [dropTarget, setDropTarget] = useState(null);
 	const [ghostOffset, setGhostOffset] = useState(null);
+	const [menuOpen, setMenuOpen] = useState(false);
 
 	const dragState = useRef(null);
 	const rootRef = useRef(null);
 	const cleanupRef = useRef(null);
+	const selectedRef = useRef(null);
+	const reselectRef = useRef(null);
 
 	const getDoc = useCallback(()=>rootRef.current && rootRef.current.ownerDocument, []);
 	const getWin = useCallback(()=>{ const d = getDoc(); return d && d.defaultView; }, [getDoc]);
+
+	useEffect(()=>{
+		selectedRef.current = selectedImg;
+		setMenuOpen(false);
+	}, [selectedImg]);
 
 	// Recalculate the bounding rect for the selected image.
 	// Guard against detached nodes (all zeros) which happen during re-renders.
@@ -133,8 +227,55 @@ const ImageEditor = ({ onImageStyleChange, onImageMove })=>{
 		}
 		const rect = img.getBoundingClientRect();
 		if(rect.width === 0 && rect.height === 0 && rect.left === 0 && rect.top === 0) return;
-		setImgRect({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+		const page = img.closest('.page');
+		const pageRect = page ? page.getBoundingClientRect() : null;
+		setImgRect({
+			left : rect.left, top : rect.top, width : rect.width, height : rect.height,
+			page : pageRect && { left: pageRect.left, top: pageRect.top, right: pageRect.right, bottom: pageRect.bottom },
+		});
 	}, []);
+
+	const selectImage = useCallback((img)=>{
+		setSelectedImg(img);
+		updateRect(img);
+		const win = getWin();
+		const computed = win && win.getComputedStyle(img);
+		setPositionMode(computed && computed.position === 'absolute' ? 'absolute' : 'relative');
+	}, [getWin, updateRect]);
+
+	const deselect = useCallback(()=>{
+		reselectRef.current = null;
+		setSelectedImg(null);
+		setImgRect(null);
+	}, []);
+
+	// After a change is written to the source the preview re-renders (possibly twice: a quick
+	// in-place patch, then re-pagination), replacing the <img>. Follow the image to its new
+	// node for a short while so the toolbar stays open and several changes can be made in a row.
+	const scheduleReselect = useCallback((img)=>{
+		const doc = getDoc();
+		if(!doc) return;
+		const src = img.getAttribute('src');
+		const sameSrc = ()=>[...doc.querySelectorAll('.pages img')].filter((el)=>el.getAttribute('src') === src);
+		const index = Math.max(0, sameSrc().indexOf(img));
+		const job = { old: img, until: Date.now() + RESELECT_WINDOW_MS };
+		reselectRef.current = job;
+		const tick = ()=>{
+			if(reselectRef.current !== job) return;
+			const current = selectedRef.current;
+			if(current && current.isConnected && current !== job.old) {
+				updateRect(current); // layout may still shift while pagination settles
+			} else {
+				const candidates = sameSrc();
+				const next = candidates[Math.min(index, candidates.length - 1)];
+				if(next && next !== job.old) selectImage(next);
+				else if(Date.now() > job.until && job.old.isConnected) selectImage(job.old); // source unchanged
+			}
+			if(Date.now() < job.until) setTimeout(tick, RESELECT_TICK_MS);
+			else reselectRef.current = null;
+		};
+		setTimeout(tick, RESELECT_TICK_MS);
+	}, [getDoc, selectImage, updateRect]);
 
 	// Register click listener once root div mounts.
 	useEffect(()=>{
@@ -145,17 +286,13 @@ const ImageEditor = ({ onImageStyleChange, onImageMove })=>{
 			const handleClick = (e)=>{
 				if(e.target.closest && e.target.closest('.imageEditorOverlay')) return;
 				const img = findImageAtPoint(doc, e);
+				reselectRef.current = null;
 				if(img) {
 					e.preventDefault();
 					e.stopPropagation();
-					setSelectedImg(img);
-					updateRect(img);
-					const win = getWin();
-					const computed = win && win.getComputedStyle(img);
-					setPositionMode(computed && computed.position === 'absolute' ? 'absolute' : 'relative');
+					selectImage(img);
 				} else {
-					setSelectedImg(null);
-					setImgRect(null);
+					deselect();
 				}
 			};
 
@@ -170,7 +307,7 @@ const ImageEditor = ({ onImageStyleChange, onImageMove })=>{
 				cleanupRef.current = null;
 			}
 		};
-	}, [getDoc, getWin, updateRect]);
+	}, [getDoc, selectImage, deselect]);
 
 	// Keep rect in sync on scroll / resize.
 	useEffect(()=>{
@@ -188,15 +325,17 @@ const ImageEditor = ({ onImageStyleChange, onImageMove })=>{
 		};
 	}, [selectedImg, getDoc, getWin, updateRect]);
 
-	// Apply changes: update inline style on the element and notify parent.
-	// After committing to source, clear selection so the stale DOM ref is dropped.
-	// The page will re-render with the new styles; the user can click again to re-select.
+	// Apply changes: update inline style on the element and notify parent, then follow the
+	// image to its re-rendered node (the current one goes stale once the source changes).
 	// `styles` maps CSS property -> number (px), string, or null (remove the property).
+	// The Homebrewery-only `blendmode` key is shown live as mix-blend-mode.
 	const applyChanges = useCallback((img, styles)=>{
 		const styleString = buildStyleUpdate(styles);
 		if(!styleString) return;
 		for (const [prop, value] of Object.entries(styles)) {
-			if(value !== undefined) img.style.setProperty(prop, formatStyleValue(value));
+			if(value === undefined) continue;
+			if(prop === 'blendmode') img.style.mixBlendMode = value === 'add' ? 'plus-lighter' : (value || '');
+			else img.style.setProperty(prop, formatStyleValue(value));
 		}
 
 		updateRect(img);
@@ -204,12 +343,22 @@ const ImageEditor = ({ onImageStyleChange, onImageMove })=>{
 		if(onImageStyleChange) {
 			const srcOffset = getSourceOffset(img);
 			onImageStyleChange({ styleString, srcOffset, src: img.getAttribute('src') });
-			// Clear selection — the page will re-render with updated source, making the
-			// current DOM node stale. The user can click the image again to re-select it.
-			setSelectedImg(null);
-			setImgRect(null);
+			scheduleReselect(img);
 		}
-	}, [onImageStyleChange, updateRect]);
+	}, [onImageStyleChange, updateRect, scheduleReselect]);
+
+	// ----- Blend mode / watercolor mask -----
+	const changeBlendMode = useCallback((mode)=>{
+		if(!selectedImg) return;
+		applyChanges(selectedImg, { blendmode: mode === 'normal' ? null : mode });
+	}, [selectedImg, applyChanges]);
+
+	const changeMask = useCallback((mask)=>{
+		setMenuOpen(false);
+		if(!selectedImg || !onImageMask) return;
+		onImageMask({ srcOffset: getSourceOffset(selectedImg), src: selectedImg.getAttribute('src'), mask });
+		scheduleReselect(selectedImg);
+	}, [selectedImg, onImageMask, scheduleReselect]);
 
 	// ----- Resize handle drag -----
 	const handleResizeStart = useCallback((e, handle)=>{
@@ -336,9 +485,8 @@ const ImageEditor = ({ onImageStyleChange, onImageMove })=>{
 							targetOffset : state.target.targetOffset,
 							placement    : state.target.placement,
 						});
-						// The preview re-renders from the new source; this node is about to go stale.
-						setSelectedImg(null);
-						setImgRect(null);
+						// The preview re-renders from the new source; follow the image to its new node.
+						scheduleReselect(selectedImg);
 					}
 				} else if(state.type === 'resize') {
 					// Only the size changed; leave position/left/top in the source untouched.
@@ -363,7 +511,7 @@ const ImageEditor = ({ onImageStyleChange, onImageMove })=>{
 			doc.removeEventListener('mousemove', handleMouseMove);
 			doc.removeEventListener('mouseup', handleMouseUp);
 		};
-	}, [isDragging, selectedImg, getDoc, applyChanges, updateRect, onImageMove]);
+	}, [isDragging, selectedImg, getDoc, applyChanges, updateRect, onImageMove, scheduleReselect]);
 
 	// ----- Position mode toggle -----
 	const togglePositionMode = useCallback(()=>{
@@ -390,20 +538,33 @@ const ImageEditor = ({ onImageStyleChange, onImageMove })=>{
 	}
 
 	// Use fixed positioning so coordinates match getBoundingClientRect (viewport-relative).
+	// A masked image is sized and placed by its watercolor block, so resizing/moving the
+	// image itself would only fight the mask; offer just the mask and blend controls.
+	const mask = getMaskInfo(selectedImg);
+	const win = getWin();
+	// Masked images are much larger than the page (and clipped by it): outline only the part
+	// that is actually visible on the page.
+	const box = mask && imgRect.page ? clipRect(clipRect(imgRect, imgRect.page), getVisibleBounds(win)) : imgRect;
+	const toolbarPos = placeToolbar(box, win);
+
 	const boxStyle = {
 		position      : 'fixed',
-		left          : `${imgRect.left}px`,
-		top           : `${imgRect.top}px`,
-		width         : `${imgRect.width}px`,
-		height        : `${imgRect.height}px`,
+		left          : `${box.left}px`,
+		top           : `${box.top}px`,
+		width         : `${box.width}px`,
+		height        : `${box.height}px`,
 		pointerEvents : 'none',
 	};
+
+	const blendMode = getBlendMode(selectedImg, win);
+	const isActive = (option, type)=>mask && mask.type === type &&
+		(type === 'edge' ? mask.side === option.side : mask.x === option.x && mask.y === option.y);
 
 	return (
 		<div className='imageEditorOverlay' ref={rootRef}>
 			{/* Selection bounding box + handles + toolbar */}
-			<div className='imageEditorSelection' style={boxStyle}>
-				<div className='imageEditorToolbar' style={{ pointerEvents: 'auto' }}>
+			<div className={`imageEditorToolbar${toolbarPos.flip ? ' flipMenus' : ''}`} style={toolbarPos.style}>
+				{!mask && (
 					<button
 						className={`positionToggle ${positionMode}`}
 						onClick={togglePositionMode}
@@ -412,15 +573,65 @@ const ImageEditor = ({ onImageStyleChange, onImageMove })=>{
 						<i className={positionMode === 'absolute' ? 'fas fa-arrows-alt' : 'fas fa-align-justify'} />
 						{positionMode === 'relative' ? ' Relative' : ' Absolute'}
 					</button>
+				)}
+
+				<label className='blendControl' title='Blend mode'>
+					<i className='fas fa-adjust' />
+					<select value={BLEND_MODES.includes(blendMode) ? blendMode : 'normal'} onChange={(e)=>changeBlendMode(e.target.value)}>
+						{BLEND_MODES.map((mode)=><option key={mode} value={mode}>{mode}</option>)}
+					</select>
+				</label>
+
+				{onImageMask && (
+					<div className='watercolorControl'>
+						<button className={`watercolorBtn${mask ? ' active' : ''}`} onClick={()=>setMenuOpen((open)=>!open)} title='Watercolor mask'>
+							<i className='fac mask-corner' /> Watercolor <i className='fas fa-caret-down' />
+						</button>
+						{menuOpen && (
+							<ul className='imageEditorMenu'>
+								<li className={`hasSubmenu${mask?.type === 'edge' ? ' current' : ''}`}>
+									<i className='fac mask-edge' /> Watercolor Edge <i className='fas fa-caret-right submenuCaret' />
+									<ul className='imageEditorSubmenu'>
+										{EDGE_OPTIONS.map((option)=>(
+											<li key={option.side} className={isActive(option, 'edge') ? 'current' : ''} onClick={()=>changeMask({ type: 'edge', side: option.side })}>
+												<i className={`fac ${option.icon}`} /> {option.label}
+											</li>
+										))}
+									</ul>
+								</li>
+								<li className={`hasSubmenu${mask?.type === 'corner' ? ' current' : ''}`}>
+									<i className='fac mask-corner' /> Watercolor Corner <i className='fas fa-caret-right submenuCaret' />
+									<ul className='imageEditorSubmenu'>
+										{CORNER_OPTIONS.map((option)=>(
+											<li key={option.label} className={isActive(option, 'corner') ? 'current' : ''} onClick={()=>changeMask({ type: 'corner', y: option.y, x: option.x })}>
+												<i className={`fac ${option.icon}`} /> {option.label}
+											</li>
+										))}
+									</ul>
+								</li>
+								{(mask?.type === 'edge' || mask?.type === 'corner') && (
+									<li onClick={()=>changeMask({ type: 'shuffle' })}><i className='fas fa-random' /> New shape</li>
+								)}
+								{mask && (
+									<li onClick={()=>changeMask(null)}><i className='fas fa-eraser' /> Remove watercolor</li>
+								)}
+							</ul>
+						)}
+					</div>
+				)}
+
+				{!mask && (
 					<span className='sizeInfo'>
 						{Math.round(imgRect.width)} x {Math.round(imgRect.height)}
 					</span>
-					<button className='deselectBtn' onClick={()=>{ setSelectedImg(null); setImgRect(null); }} title='Deselect image'>
-						<i className='fas fa-times' />
-					</button>
-				</div>
+				)}
+				<button className='deselectBtn' onClick={deselect} title='Deselect image'>
+					<i className='fas fa-times' />
+				</button>
+			</div>
+			<div className='imageEditorSelection' style={boxStyle}>
 
-				{HANDLES.map((handle)=>(
+				{!mask && HANDLES.map((handle)=>(
 					<div
 						key={handle.name}
 						className={`imageEditorHandle ${handle.name}${activeHandle === handle.name ? ' active' : ''}`}
@@ -439,7 +650,7 @@ const ImageEditor = ({ onImageStyleChange, onImageMove })=>{
 			</div>
 
 			{/* Transparent move zone over the image: free move (absolute) or reorder (flow) */}
-			{(positionMode === 'absolute' || onImageMove) && !isDragging && (
+			{!mask && (positionMode === 'absolute' || onImageMove) && !isDragging && (
 				<div
 					className='imageEditorMoveZone'
 					style={{ ...boxStyle, pointerEvents: 'auto', cursor: positionMode === 'absolute' ? 'move' : 'grab' }}
