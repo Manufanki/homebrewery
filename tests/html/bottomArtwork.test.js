@@ -1,5 +1,5 @@
 import globalJsdom from 'jsdom-global';
-import { bottomArtworkSpace, normalizePageArtwork, paginateAutomatically } from '../../client/homebrew/brewRenderer/automaticPagination.js';
+import { bottomArtworkSpace, normalizePageArtwork, measureArtworkHeights, paginateAutomatically } from '../../client/homebrew/brewRenderer/automaticPagination.js';
 
 test.each(['topArtwork', 'bottomArtwork'])('normalizes image-level %s without losing prose or image dimensions', (keyword)=>{
 	const cleanup = globalJsdom(`<main><p>Before</p><p data-hb-block="3" data-hb-src="125"><img class="wide ${keyword}" src="art.png" style="width:680px;height:268px"></p><p>After</p></main>`);
@@ -24,7 +24,20 @@ test('bottom artwork reserves full-width proportional height and text clearance'
 	expect(bottomArtworkSpace(340, [])).toBe(0);
 });
 
-test.each(['topArtwork', 'bottomArtwork'])('%s reserves image height even when the rendered clone has not loaded', async (keyword)=>{
+test('measureArtworkHeights stores offsetHeight in dataset.artworkHeight', ()=>{
+	const cleanup = globalJsdom(`<main><div class="bottomArtwork"><img src="art.png"></div><div class="topArtwork"><img src="art2.png"></div></main>`);
+	try {
+		const source = document.querySelector('main');
+		// jsdom returns 0 for offsetHeight; just verify the attribute is written and doesn't throw
+		measureArtworkHeights(source, { width: 816, padding: '48px 68px 48px 68px' }, '');
+		expect(source.querySelector('.bottomArtwork').dataset.artworkHeight).toBeDefined();
+		expect(source.querySelector('.topArtwork').dataset.artworkHeight).toBeDefined();
+	} finally {
+		cleanup();
+	}
+});
+
+test.each(['topArtwork', 'bottomArtwork'])('%s reserves pre-measured height and shrinks text area', async (keyword)=>{
 	const cleanup = globalJsdom('', { url: 'http://localhost:8000/', runScripts: 'outside-only' });
 	const controller = new AbortController();
 	const request = paginateAutomatically({ baseUrl: location.href, engineUrl: '/paged.js', signal: controller.signal });
@@ -49,15 +62,14 @@ test.each(['topArtwork', 'bottomArtwork'])('%s reserves image height even when t
 				wrapper.className = 'pagedjs_page_content';
 				wrapper.innerHTML = html;
 				document.body.append(wrapper);
-				const image = wrapper.querySelector('img');
-				Object.defineProperty(image, 'naturalWidth', { value: 0 });
-				Object.defineProperty(image, 'naturalHeight', { value: 0 });
+				// jsdom cannot measure offsetHeight; simulate measureArtworkHeights result
+				wrapper.querySelector(`.${keyword}`).dataset.artworkHeight = '268';
 				const bounds = { top: 50, bottom: 1010, left: 68, right: 748, width: 680, height: 960, x: 68, y: 50 };
 				const layout = { bounds, shouldBreak: ()=>false, hasOverflow: ()=>false, findOverflow: ()=>undefined };
 				hooks.onPageLayout.register.mock.calls[0][0](wrapper, null, layout);
 				layout.shouldBreak(wrapper);
 				layout.shouldBreak(wrapper);
-				measured = { bounds: layout.bounds, height: wrapper.style.height, marginTop: wrapper.style.marginTop, artwork: wrapper.querySelector(`.${keyword}`).style };
+				measured = { bounds: layout.bounds, height: wrapper.style.height, marginTop: wrapper.style.marginTop };
 				wrapper.querySelector(`.${keyword}`).remove();
 				layout.hasOverflow(wrapper);
 				released = { bounds: layout.bounds, height: wrapper.style.height, marginTop: wrapper.style.marginTop };
@@ -75,6 +87,7 @@ test.each(['topArtwork', 'bottomArtwork'])('%s reserves image height even when t
 							expect(pageElement.dataset.hbDeferArtwork).toBe('true');
 							const deferred = document.createElement('div');
 							deferred.className = keyword;
+							deferred.dataset.artworkHeight = '268';
 							expect(layout.shouldBreak(deferred)).toBe(true);
 						}
 						return retryCount;
@@ -103,13 +116,13 @@ test.each(['topArtwork', 'bottomArtwork'])('%s reserves image height even when t
 			geometry : { width: 816, height: 1056, padding: '48px 68px 48px 68px', columns: '2', gap: '24px' }
 		} }));
 		const result = await finished;
+		// reserved = artworkHeight(268) + gap(12) = 280px
 		expect(result.type).toBe('paginated');
 		expect(measured.height).toBe('680px');
 		expect(measured.bounds.height).toBe(680);
 		expect(measured.bounds.top).toBe(keyword === 'topArtwork' ? 330 : 50);
 		expect(measured.bounds.bottom).toBe(keyword === 'topArtwork' ? 1010 : 730);
 		expect(measured.marginTop).toBe(keyword === 'topArtwork' ? '280px' : '0px');
-		expect(measured.artwork.getPropertyValue(keyword === 'topArtwork' ? 'top' : 'bottom')).toBe('-280px');
 		expect(released.height).toBe('960px');
 		expect(released.marginTop).toBe('0px');
 		expect(released.bounds).toMatchObject({ top: 50, bottom: 1010, height: 960 });

@@ -87,10 +87,13 @@
 		padding    : unset;
 		overflow-y : unset;
 		&:has(.facing, .flow) { padding : unset; }
+		.pagesViewport { height : auto !important; }
 		.pages {
 			display : block;
 			margin  : 0px;
 			zoom    : 100% !important;
+			width   : 100% !important;
+			transform : none !important;
 			& > .page { box-shadow : unset; }
 		}
 	}

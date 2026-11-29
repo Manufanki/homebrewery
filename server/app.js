@@ -36,6 +36,7 @@ import forceSSL           from './forcessl.mw.js';
 import dbCheck            from './middleware/dbCheck.js';
 import { createFileStorage, fileStorageRoutes } from './file-storage.js';
 import { styleTemplateRoutes } from './style-templates.js';
+import { kokoroRoutes } from './kokoro.js';
 
 import cors from 'cors';
 
@@ -76,6 +77,7 @@ export default async function createApp(vite) {
 	app.use(bodyParser.json({ limit: '25mb' }));
 	app.use(cookieParser());
 	if(!fileMode && !isLocalEnvironment) app.use(forceSSL);
+	if(fileMode) app.use(kokoroRoutes());
 
 
 	const corsOptions = {

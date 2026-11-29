@@ -18,7 +18,34 @@ export function normalizePageArtwork(source) {
 	});
 }
 
-function paginationWorker(bottomArtworkSpace, normalizePageArtwork) {
+export function measureArtworkHeights(source, geometry, css) {
+	const artworks = [...source.querySelectorAll('.bottomArtwork, .topArtwork')];
+	if(!artworks.length) return;
+	const padding = geometry.padding.split(' ');
+	const paddingLeft = parseFloat(padding[3] ?? padding[1] ?? padding[0]) || 0;
+	const paddingRight = parseFloat(padding[1] ?? padding[0]) || 0;
+	const pageContentWidth = geometry.width - paddingLeft - paddingRight;
+	const container = source.ownerDocument.createElement('div');
+	container.style.cssText = `position:fixed;left:-200vw;top:0;width:${pageContentWidth}px;visibility:hidden;pointer-events:none;`;
+	const styleEl = source.ownerDocument.createElement('style');
+	styleEl.textContent = `${css} .hb-measure-artwork { margin:0 !important; padding:0 !important; width:100% !important; } .hb-measure-artwork img { display:block; width:100% !important; height:auto !important; max-width:none !important; max-height:none !important; }`;
+	source.ownerDocument.head.appendChild(styleEl);
+	source.ownerDocument.body.appendChild(container);
+	try {
+		artworks.forEach((artwork)=>{
+			const clone = artwork.cloneNode(true);
+			clone.classList.add('hb-measure-artwork');
+			container.appendChild(clone);
+			artwork.dataset.artworkHeight = String(clone.offsetHeight);
+			container.removeChild(clone);
+		});
+	} finally {
+		styleEl.remove();
+		container.remove();
+	}
+}
+
+function paginationWorker(bottomArtworkSpace, normalizePageArtwork, measureArtworkHeights) {
 	let cachedPolish = null;
 
 	window.addEventListener('message', async (event)=>{
@@ -45,10 +72,10 @@ function paginationWorker(bottomArtworkSpace, normalizePageArtwork) {
 			})));
 			source.querySelectorAll('.bottomArtwork, .topArtwork').forEach((artwork)=>{
 				const image = artwork.querySelector('img');
-				if(!image?.naturalWidth || !image.naturalHeight) throw new Error('Page artwork could not be loaded.');
-				artwork.dataset.artworkWidth = image.naturalWidth;
-				artwork.dataset.artworkHeight = image.naturalHeight;
+				if(!image) return;
+				if(!image.naturalWidth || !image.naturalHeight) throw new Error('Page artwork could not be loaded.');
 			});
+			measureArtworkHeights(source, geometry, css);
 			const previewer = new window.Paged.Previewer();
 			previewer.chunker.q.tick = (callback)=>queueMicrotask(callback);
 			const numCols = Math.max(1, parseInt(geometry.columns, 10) || 2);
@@ -80,7 +107,8 @@ function paginationWorker(bottomArtworkSpace, normalizePageArtwork) {
 				.hb-auto-source:has(.bottomArtwork, .topArtwork) { position: static !important; }
 				.pagedjs_pagebox > .pagedjs_area > .pagedjs_page_content:has(.bottomArtwork, .topArtwork),
 				.pagedjs_page_content:has(.bottomArtwork, .topArtwork) { position: relative !important; }
-				.page :is(.bottomArtwork, .topArtwork) { position: absolute !important; left: 0 !important; right: auto !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
+				.page .bottomArtwork { position: absolute !important; bottom: 0 !important; top: auto !important; left: 0 !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
+				.page .topArtwork { position: absolute !important; top: 0 !important; bottom: auto !important; left: 0 !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
 				.page :is(.bottomArtwork, .topArtwork) p { margin: 0 !important; text-indent: 0; }
 				.page :is(.bottomArtwork, .topArtwork) img { display: block; position: static !important; width: 100% !important; height: auto !important; max-width: none !important; max-height: none !important; }
 			`;
@@ -210,6 +238,9 @@ function paginationWorker(bottomArtworkSpace, normalizePageArtwork) {
 			};
 			const artworkSelector = '.bottomArtwork, .topArtwork';
 			const hasPageArtwork = Boolean(source.querySelector(artworkSelector));
+			const artworkSize = (artwork, gap = 12)=>{
+				return Number(artwork.dataset.artworkHeight) + gap;
+			};
 			const reservePageArtwork = (wrapper, layout)=>{
 				if(!hasPageArtwork) return;
 				const artworks = [...wrapper.querySelectorAll(artworkSelector)];
@@ -220,11 +251,8 @@ function paginationWorker(bottomArtworkSpace, normalizePageArtwork) {
 					layout.artworkBounds = { top: bounds.top, left: bounds.left, right: bounds.right, bottom: bounds.bottom, width: bounds.width, height: bounds.height, x: bounds.x, y: bounds.y };
 				}
 				const bounds = layout.artworkBounds;
-				const sizes = artworks.map((artwork)=>{
-					return { width: Number(artwork.dataset.artworkWidth), height: Number(artwork.dataset.artworkHeight) };
-				});
-				const reserved = bottomArtworkSpace(bounds.width, sizes);
-				const topReserved = bottomArtworkSpace(bounds.width, sizes.filter((size, index)=>artworks[index].classList.contains('topArtwork')));
+				const reserved = artworks.reduce((total, artwork)=>total + artworkSize(artwork), 0);
+				const topReserved = artworks.filter((artwork)=>artwork.classList.contains('topArtwork')).reduce((total, artwork)=>total + artworkSize(artwork), 0);
 				if(reserved >= bounds.height - 48) throw new Error('Page artwork is too tall for the printable page.');
 				wrapper.style.setProperty('height', `${bounds.height - reserved}px`, 'important');
 				const pageContent = wrapper.closest('.pagedjs_page_content') || wrapper;
@@ -232,16 +260,6 @@ function paginationWorker(bottomArtworkSpace, normalizePageArtwork) {
 				pageContent.style.setProperty('margin-top', `${topReserved}px`, 'important');
 				layout.bounds = { ...bounds, top: bounds.top + topReserved, y: bounds.top + topReserved, height: bounds.height - reserved, bottom: bounds.bottom - reserved + topReserved };
 				layout.artworkReservedCount = artworks.length;
-				let bottomOffset = -(reserved - topReserved);
-				let topOffset = -topReserved;
-				artworks.forEach((artwork, index)=>{
-					const isTop = artwork.classList.contains('topArtwork');
-					artwork.style.setProperty(isTop ? 'top' : 'bottom', `${isTop ? topOffset : bottomOffset}px`);
-					artwork.style.setProperty(isTop ? 'bottom' : 'top', 'auto');
-					artwork.style.setProperty('width', `${bounds.width}px`, 'important');
-					if(isTop) topOffset += bottomArtworkSpace(bounds.width, [sizes[index]]);
-					else bottomOffset += bottomArtworkSpace(bounds.width, [sizes[index]]);
-				});
 			};
 			const syncColumnSplits = (wrapper, bounds)=>{
 				if(!wrapper || !bounds || !bounds.width) return;
@@ -551,7 +569,7 @@ const getOrCreateWorker = ({ baseUrl, engineUrl })=>{
 	};
 	window.addEventListener('message', onReady);
 	const escapeAttribute = (value)=>value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
-	frame.srcdoc = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-${nonce}'; object-src 'none'; frame-src 'none'; form-action 'none';"><base href="${escapeAttribute(baseUrl)}"><script nonce="${nonce}" src="${escapeAttribute(new URL(engineUrl, location.href).href)}"></script></head><body><script nonce="${nonce}">(${paginationWorker.toString()})(${bottomArtworkSpace.toString()}, ${normalizePageArtwork.toString()})</script></body></html>`;
+	frame.srcdoc = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-${nonce}'; object-src 'none'; frame-src 'none'; form-action 'none';"><base href="${escapeAttribute(baseUrl)}"><script nonce="${nonce}" src="${escapeAttribute(new URL(engineUrl, location.href).href)}"></script></head><body><script nonce="${nonce}">(${paginationWorker.toString()})(${bottomArtworkSpace.toString()}, ${normalizePageArtwork.toString()}, ${measureArtworkHeights.toString()})</script></body></html>`;
 	document.body.appendChild(frame);
 	workerPool = { frame, baseUrl, engineUrl, ready };
 	return workerPool;
