@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Navbar from '@navbar/navbar.jsx';
 import Nav from '@navbar/nav.jsx';
 import request from '../../utils/request-middleware.js';
+import FolderPicker from './folderPicker.jsx';
 import './filesPage.less';
 
 const FilesPage = ({ brews = [] })=>{
@@ -11,7 +12,21 @@ const FilesPage = ({ brews = [] })=>{
 	const [error, setError] = useState('');
 	const [busy, setBusy] = useState(false);
 	const [creating, setCreating] = useState(new URLSearchParams(window.location.search).has('new'));
+	const [folder, setFolder] = useState(null);
+	const [pickingFolder, setPickingFolder] = useState(false);
 	const showError = (err)=>setError(err.response?.body?.message || err.message);
+
+	useEffect(()=>{
+		request.get('/api/folder').then((response)=>setFolder(response.body)).catch(()=>{});
+	}, []);
+
+	const folderChosen = ({ files: folderFiles, ...info })=>{
+		setFolder(info);
+		setFiles(folderFiles);
+		setQuery('');
+		setError('');
+		setPickingFolder(false);
+	};
 
 	const refresh = async ()=>{
 		setBusy(true);
@@ -48,6 +63,13 @@ const FilesPage = ({ brews = [] })=>{
 		<Navbar><Nav.section><Nav.item icon='fas fa-plus' onClick={()=>setCreating(true)}>new file</Nav.item></Nav.section></Navbar>
 		<main>
 			<div className='fileHeading'><h1>Markdown Files</h1><span>{files.length} files</span></div>
+			<div className='folderBar'>
+				<i className='fas fa-folder' />
+				<code title={folder?.root}>{folder?.root || '…'}</code>
+				<button type='button' disabled={!folder} onClick={()=>setPickingFolder(true)}><i className='fas fa-exchange-alt' /> Change folder</button>
+				{folder?.configured && <span className='folderNote'>Set with --hb_files: used again after a restart.</span>}
+			</div>
+			{pickingFolder && <FolderPicker folder={folder} onChosen={folderChosen} onClose={()=>setPickingFolder(false)} />}
 			<div className='fileToolbar'>
 				<input aria-label='Search files' type='search' placeholder='Search files' value={query} onChange={(event)=>setQuery(event.target.value)} />
 				<button type='button' title='Refresh files' aria-label='Refresh files' disabled={busy} onClick={refresh}><i className={`fas fa-sync${busy ? ' fa-spin' : ''}`} /></button>

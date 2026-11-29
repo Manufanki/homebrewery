@@ -29,3 +29,131 @@
 		.fileToolbar input { flex: 1; width: auto; }
 	}
 }
+// Same selectors as above so these rules outrank the page's generic input/button styles.
+.homebrew .sitePage.filesPage,
+.filesPage {
+	.folderBar {
+		display     : flex;
+		align-items : center;
+		gap         : 10px;
+		flex-wrap   : wrap;
+		margin-top  : 10px;
+		color       : #586269;
+
+		code {
+			padding       : 4px 8px;
+			border-radius : 3px;
+			background    : #e7ebec;
+			color         : #252a2d;
+			overflow-wrap : anywhere;
+		}
+		.folderNote { font-size : 12px; }
+	}
+
+	.folderPickerBackdrop {
+		position        : fixed;
+		inset           : 0;
+		z-index         : 1000;
+		display         : flex;
+		align-items     : center;
+		justify-content : center;
+		background      : rgba(0, 0, 0, 0.45);
+
+		.folderPicker {
+			display        : flex;
+			flex-direction : column;
+			gap            : 12px;
+			width          : min(640px, calc(100vw - 32px));
+			max-height     : calc(100vh - 64px);
+			padding        : 18px 20px;
+			border-radius  : 6px;
+			background     : #f6f7f7;
+			color          : #252a2d;
+			box-shadow     : 0 10px 30px rgba(0, 0, 0, 0.35);
+			outline        : none;
+		}
+
+		header {
+			display         : flex;
+			align-items     : center;
+			justify-content : space-between;
+			h2 { margin : 0; font-size : 20px; }
+		}
+
+		button {
+			padding       : 7px 11px;
+			border        : 1px solid #9ca9ad;
+			border-radius : 3px;
+			background    : white;
+			cursor        : pointer;
+			&:disabled { cursor : default; opacity : 0.5; }
+			&.primary { border-color : #185b58; background : #185b58; color : white; }
+			&.iconButton { border : none; background : none; font-size : 18px; }
+		}
+
+		.folderPath {
+			display : flex;
+			gap     : 8px;
+			margin  : 0;
+			input {
+				flex          : 1;
+				min-width     : 0;
+				padding       : 8px 10px;
+				border        : 1px solid #9ca9ad;
+				border-radius : 3px;
+				font-family   : monospace;
+			}
+		}
+
+		.recentFolders {
+			display     : flex;
+			flex-wrap   : wrap;
+			align-items : center;
+			gap         : 6px;
+			font-size   : 13px;
+			color       : #586269;
+			button { padding : 3px 8px; font-size : 12px; }
+		}
+
+		.fileError {
+			display     : flex;
+			flex-wrap   : wrap;
+			align-items : center;
+			gap         : 10px;
+			color       : #a12632;
+		}
+
+		.folderList {
+			flex       : 1;
+			min-height : 200px;
+			margin     : 0;
+			padding    : 4px;
+			overflow-y : auto;
+			border     : 1px solid #d4dadd;
+			background : white;
+			list-style : none;
+
+			&[aria-busy='true'] { opacity : 0.6; }
+
+			button {
+				display    : flex;
+				gap        : 8px;
+				width      : 100%;
+				padding    : 6px 8px;
+				border     : none;
+				background : none;
+				text-align : left;
+				&:hover, &:focus { background : #e7ebec; }
+				i { color : #c49a2c; }
+			}
+			.empty { padding : 8px; color : #586269; }
+		}
+
+		footer {
+			display     : flex;
+			align-items : center;
+			gap         : 8px;
+			.folderSummary { flex : 1; font-size : 13px; color : #586269; }
+		}
+	}
+}
