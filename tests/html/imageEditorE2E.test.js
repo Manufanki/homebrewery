@@ -7,7 +7,7 @@ import globalJsdom from 'jsdom-global';
 globalJsdom();
 import safeHTML from '../../client/homebrew/brewRenderer/safeHTML';
 import { hbfm } from 'marked-hbfm';
-import { applyImageStyleToSource } from '../../client/utils/imageStylePatcher.js';
+import { applyImageStyleToSource } from '../../client/homebrew/utils/imageStylePatcher.js';
 
 describe('End-to-End Image Re-Edit Scenario', () => {
 	test('User can edit same image twice without deleting attributes', function() {

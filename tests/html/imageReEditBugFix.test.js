@@ -3,7 +3,7 @@
  * After editing an image once, user should be able to edit it again without deleting attributes
  */
 
-import { applyImageStyleToSource } from '../../client/utils/imageStylePatcher.js';
+import { applyImageStyleToSource } from '../../client/homebrew/utils/imageStylePatcher.js';
 
 describe('Re-Edit Bug Fix', () => {
 	test('User can edit image twice in a row without deleting attributes', () => {

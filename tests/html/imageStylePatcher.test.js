@@ -103,3 +103,29 @@ describe('applyImageStyleToSource — Homebrewery attribute block format', ()=>{
 		});
 	});
 });
+
+describe('applyImageStyleToSource property removal', ()=>{
+	test('empty values remove keys and leaving absolute drops left/top', ()=>{
+		const text = '![a](a.png){blendmode:multiply,width:100px,position:absolute,left:10px,top:20px}';
+		const out = applyImageStyleToSource(text, { styleString: 'width: 120px; height: 80px; position: ; left: ; top: ', srcOffset: 0, src: 'a.png' });
+		expect(out).toBe('![a](a.png){blendmode:multiply,width:120px,height:80px}');
+	});
+
+	test('switching to a non-absolute position also drops left/top', ()=>{
+		const text = '![a](a.png){position:absolute,left:10px,top:20px}';
+		const out = applyImageStyleToSource(text, { styleString: 'position: relative', srcOffset: 0, src: 'a.png' });
+		expect(out).toBe('![a](a.png){position:relative}');
+	});
+
+	test('removing every attribute removes the braces', ()=>{
+		const text = 'x\n\n![a](a.png){position:absolute}\n\ny';
+		const out = applyImageStyleToSource(text, { styleString: 'position: ', srcOffset: 0, src: 'a.png' });
+		expect(out).toBe('x\n\n![a](a.png)\n\ny');
+	});
+
+	test('html img: empty values remove inline style properties', ()=>{
+		const text = '<img src="a.png" style="width: 10px; position: absolute; left: 5px; top: 6px">';
+		const out = applyImageStyleToSource(text, { styleString: 'position: ; left: ; top: ', srcOffset: 0, src: 'a.png' });
+		expect(out).toBe('<img src="a.png" style="width: 10px">');
+	});
+});

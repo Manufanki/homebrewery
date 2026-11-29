@@ -3,7 +3,7 @@
  * Validates that dimensions/position are updated while other attributes like blendmode are preserved
  */
 
-import { applyImageStyleToSource, parseAttrBlock, serializeAttrBlock } from '../../client/utils/imageStylePatcher.js';
+import { applyImageStyleToSource, parseAttrBlock, serializeAttrBlock } from '../../client/homebrew/utils/imageStylePatcher.js';
 
 describe('Image Attribute Preservation & Overwriting', () => {
 	test('Should preserve blendmode while updating dimensions', () => {

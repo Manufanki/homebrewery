@@ -15,20 +15,37 @@ const HANDLES = [
 	{ name: 'se', cursor: 'nwse-resize', x: 1, y: 1 },
 ];
 
-// Build an inline CSS style string for the image dimensions and position.
-const buildStyleUpdate = (img, width, height, position, left, top)=>{
-	const parts = [];
-	if(width !== undefined && width !== null)
-		parts.push(`width: ${Math.round(width)}px`);
-	if(height !== undefined && height !== null)
-		parts.push(`height: ${Math.round(height)}px`);
-	if(position)
-		parts.push(`position: ${position}`);
-	if(position === 'absolute') {
-		if(left !== undefined && left !== null) parts.push(`left: ${Math.round(left)}px`);
-		if(top !== undefined && top !== null)   parts.push(`top: ${Math.round(top)}px`);
-	}
-	return parts.join('; ');
+// Format one style value: numbers become rounded px, null means "remove this property".
+const formatStyleValue = (value)=>{
+	if(value === null) return '';
+	return typeof value === 'number' ? `${Math.round(value)}px` : String(value);
+};
+
+// Build the style string sent to the source patcher, e.g. "width: 120px; left: ".
+// An empty value tells the patcher to delete that property from the source.
+const buildStyleUpdate = (styles)=>Object.entries(styles)
+	.filter(([, value])=>value !== undefined && !(typeof value === 'number' && !Number.isFinite(value)))
+	.map(([prop, value])=>`${prop}: ${formatStyleValue(value)}`)
+	.join('; ');
+
+// Ratio between on-screen pixels and the image's own CSS pixels.
+// The preview zoom (transform: scale / CSS zoom) makes these differ, and mouse deltas
+// arrive in screen pixels while the source must be written in CSS pixels.
+const getScale = (img)=>{
+	const rect = img.getBoundingClientRect();
+	const scale = img.offsetWidth ? rect.width / img.offsetWidth : 1;
+	return Number.isFinite(scale) && scale > 0 ? scale : 1;
+};
+
+// CSS left/top that would place the image (as position:absolute) exactly where it is now.
+// offsetLeft/offsetTop are in unzoomed CSS pixels relative to the offsetParent, which is
+// also the containing block for an absolutely positioned image. `left` positions the
+// margin box, so subtract the margins.
+const getAbsoluteOffset = (img, win)=>{
+	const computed = win && win.getComputedStyle(img);
+	const marginLeft = parseFloat(computed && computed.marginLeft) || 0;
+	const marginTop = parseFloat(computed && computed.marginTop) || 0;
+	return { left: img.offsetLeft - marginLeft, top: img.offsetTop - marginTop };
 };
 
 // Find the closest ancestor element that carries a source offset marker.
@@ -40,6 +57,20 @@ const getSourceOffset = (img)=>{
 		el = el.parentElement;
 	}
 	return null;
+};
+
+// Find the brew image under the pointer.
+// Themes declare `img { z-index: -1 }`, so once an image is positioned (relative/absolute,
+// e.g. after the first edit) it is painted *behind* its surrounding text and e.target is
+// the <p>/<div> on top of it, not the <img>. Hit-test the whole stack instead.
+const findImageAtPoint = (doc, e)=>{
+	const direct = e.target.closest && e.target.closest('img');
+	if(direct) return direct;
+	// Don't hijack clicks on interactive elements (TOC links, etc.) lying above an image.
+	if(e.target.closest && e.target.closest('a[href], button, input, textarea, select')) return null;
+	if(!doc.elementsFromPoint) return null;
+	return doc.elementsFromPoint(e.clientX, e.clientY)
+		.find((el)=>el.tagName === 'IMG' && el.closest('.pages') && !el.closest('.imageEditorOverlay')) || null;
 };
 
 // The ImageEditor renders inside the Frame (iframe) as a fixed-position overlay.
@@ -62,6 +93,12 @@ const ImageEditor = ({ onImageStyleChange })=>{
 	// Guard against detached nodes (all zeros) which happen during re-renders.
 	const updateRect = useCallback((img)=>{
 		if(!img) return;
+		// Pagination may replace the page DOM while an image is selected; drop the stale ref.
+		if(!img.isConnected) {
+			setSelectedImg(null);
+			setImgRect(null);
+			return;
+		}
 		const rect = img.getBoundingClientRect();
 		if(rect.width === 0 && rect.height === 0 && rect.left === 0 && rect.top === 0) return;
 		setImgRect({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
@@ -75,7 +112,7 @@ const ImageEditor = ({ onImageStyleChange })=>{
 
 			const handleClick = (e)=>{
 				if(e.target.closest && e.target.closest('.imageEditorOverlay')) return;
-				const img = e.target.closest && e.target.closest('img');
+				const img = findImageAtPoint(doc, e);
 				if(img) {
 					e.preventDefault();
 					e.stopPropagation();
@@ -122,19 +159,17 @@ const ImageEditor = ({ onImageStyleChange })=>{
 	// Apply changes: update inline style on the element and notify parent.
 	// After committing to source, clear selection so the stale DOM ref is dropped.
 	// The page will re-render with the new styles; the user can click again to re-select.
-	const applyChanges = useCallback((img, { width, height, position, left, top })=>{
-		if(width !== undefined)  img.style.width = `${Math.round(width)}px`;
-		if(height !== undefined) img.style.height = `${Math.round(height)}px`;
-		if(position)             img.style.position = position;
-		if(position === 'absolute') {
-			if(left !== undefined) img.style.left = `${Math.round(left)}px`;
-			if(top !== undefined)  img.style.top = `${Math.round(top)}px`;
+	// `styles` maps CSS property -> number (px), string, or null (remove the property).
+	const applyChanges = useCallback((img, styles)=>{
+		const styleString = buildStyleUpdate(styles);
+		if(!styleString) return;
+		for (const [prop, value] of Object.entries(styles)) {
+			if(value !== undefined) img.style.setProperty(prop, formatStyleValue(value));
 		}
 
 		updateRect(img);
 
 		if(onImageStyleChange) {
-			const styleString = buildStyleUpdate(img, width, height, position, left, top);
 			const srcOffset = getSourceOffset(img);
 			onImageStyleChange({ styleString, srcOffset, src: img.getAttribute('src') });
 			// Clear selection — the page will re-render with updated source, making the
@@ -153,23 +188,23 @@ const ImageEditor = ({ onImageStyleChange })=>{
 		setActiveHandle(handle.name);
 		setIsDragging(true);
 
-		// Get actual element dimensions from style or computed style, not from bounding rect.
-		// This ensures we resize from the true element size, not viewport-relative measurements.
-		const win = getWin();
-		const computed = win && win.getComputedStyle(selectedImg);
-		const origWidth = parseFloat(computed && computed.width) || selectedImg.offsetWidth || imgRect.width;
-		const origHeight = parseFloat(computed && computed.height) || selectedImg.offsetHeight || imgRect.height;
+		// Resize from the element's own CSS size (unaffected by preview zoom), not its screen rect.
+		const scale = getScale(selectedImg);
+		const origWidth = selectedImg.offsetWidth || imgRect.width / scale;
+		const origHeight = selectedImg.offsetHeight || imgRect.height / scale;
 
 		dragState.current = {
-			type       : 'resize',
+			type   : 'resize',
 			handle,
-			startX     : e.clientX,
-			startY     : e.clientY,
+			startX : e.clientX,
+			startY : e.clientY,
+			scale,
 			origWidth,
 			origHeight,
-			aspect     : origWidth / origHeight,
+			aspect : origWidth / origHeight,
+			moved  : false,
 		};
-	}, [selectedImg, imgRect, getWin]);
+	}, [selectedImg, imgRect]);
 
 	// ----- Move drag (absolute positioning mode) -----
 	const handleMoveStart = useCallback((e)=>{
@@ -180,19 +215,16 @@ const ImageEditor = ({ onImageStyleChange })=>{
 		e.stopPropagation();
 		setIsDragging(true);
 
-		const win = getWin();
-		const computed = win && win.getComputedStyle(selectedImg);
-		// Use offsetLeft/offsetTop for accurate position relative to positioned ancestor,
-		// or fall back to computed left/top (accounting for 'auto' values).
-		const origLeft = selectedImg.offsetLeft !== undefined ? selectedImg.offsetLeft : (parseFloat(computed && computed.left) || 0);
-		const origTop = selectedImg.offsetTop !== undefined ? selectedImg.offsetTop : (parseFloat(computed && computed.top) || 0);
+		const { left: origLeft, top: origTop } = getAbsoluteOffset(selectedImg, getWin());
 
 		dragState.current = {
-			type     : 'move',
-			startX   : e.clientX,
-			startY   : e.clientY,
+			type   : 'move',
+			startX : e.clientX,
+			startY : e.clientY,
+			scale  : getScale(selectedImg),
 			origLeft,
 			origTop,
+			moved  : false,
 		};
 	}, [selectedImg, imgRect, positionMode, getWin]);
 
@@ -204,8 +236,10 @@ const ImageEditor = ({ onImageStyleChange })=>{
 		const handleMouseMove = (e)=>{
 			const state = dragState.current;
 			if(!state || !selectedImg) return;
-			const dx = e.clientX - state.startX;
-			const dy = e.clientY - state.startY;
+			// Convert screen-pixel deltas into the image's CSS pixels.
+			const dx = (e.clientX - state.startX) / state.scale;
+			const dy = (e.clientY - state.startY) / state.scale;
+			if(dx || dy) state.moved = true;
 
 			if(state.type === 'resize') {
 				const h = state.handle;
@@ -246,15 +280,18 @@ const ImageEditor = ({ onImageStyleChange })=>{
 		};
 
 		const handleMouseUp = ()=>{
-			if(dragState.current && selectedImg) {
-				const win = getWin();
-				const computed = win && win.getComputedStyle(selectedImg);
-				const width  = parseFloat(computed && computed.width);
-				const height = parseFloat(computed && computed.height);
-				// Use offsetLeft/offsetTop for accurate position values in absolute mode.
-				const left   = positionMode === 'absolute' ? (selectedImg.offsetLeft !== undefined ? selectedImg.offsetLeft : parseFloat(computed && computed.left) || 0) : undefined;
-				const top    = positionMode === 'absolute' ? (selectedImg.offsetTop !== undefined ? selectedImg.offsetTop : parseFloat(computed && computed.top) || 0) : undefined;
-				applyChanges(selectedImg, { width, height, position: positionMode, left, top });
+			const state = dragState.current;
+			// Only commit real drags; a plain click on a handle/move zone must not rewrite the source.
+			if(state && state.moved && selectedImg && selectedImg.isConnected) {
+				if(state.type === 'resize') {
+					// Only the size changed; leave position/left/top in the source untouched.
+					applyChanges(selectedImg, { width: selectedImg.offsetWidth, height: selectedImg.offsetHeight });
+				} else {
+					applyChanges(selectedImg, {
+						left : parseFloat(selectedImg.style.left),
+						top  : parseFloat(selectedImg.style.top),
+					});
+				}
 			}
 			setIsDragging(false);
 			setActiveHandle(null);
@@ -267,7 +304,7 @@ const ImageEditor = ({ onImageStyleChange })=>{
 			doc.removeEventListener('mousemove', handleMouseMove);
 			doc.removeEventListener('mouseup', handleMouseUp);
 		};
-	}, [isDragging, selectedImg, positionMode, getDoc, getWin, applyChanges, updateRect]);
+	}, [isDragging, selectedImg, getDoc, applyChanges, updateRect]);
 
 	// ----- Position mode toggle -----
 	const togglePositionMode = useCallback(()=>{
@@ -275,28 +312,18 @@ const ImageEditor = ({ onImageStyleChange })=>{
 		const newMode = positionMode === 'relative' ? 'absolute' : 'relative';
 		setPositionMode(newMode);
 
+		// Measure in CSS pixels (offset*), which ignore the preview zoom, before changing anything.
+		const width = selectedImg.offsetWidth;
+		const height = selectedImg.offsetHeight;
 		if(newMode === 'absolute') {
-			const rect = selectedImg.getBoundingClientRect();
-			const parent = selectedImg.offsetParent || selectedImg.parentElement;
-			const parentRect = parent ? parent.getBoundingClientRect() : { left: 0, top: 0 };
-			applyChanges(selectedImg, {
-				width    : rect.width,
-				height   : rect.height,
-				position : 'absolute',
-				left     : rect.left - parentRect.left,
-				top      : rect.top - parentRect.top,
-			});
+			const { left, top } = getAbsoluteOffset(selectedImg, getWin());
+			applyChanges(selectedImg, { width, height, position: 'absolute', left, top });
 		} else {
-			selectedImg.style.position = '';
-			selectedImg.style.left = '';
-			selectedImg.style.top = '';
-			applyChanges(selectedImg, {
-				width    : selectedImg.offsetWidth,
-				height   : selectedImg.offsetHeight,
-				position : 'relative',
-			});
+			// Back to normal flow: remove the positioning from the source entirely. Leaving
+			// position:relative would also activate the theme's `img { z-index: -1 }`.
+			applyChanges(selectedImg, { width, height, position: null, left: null, top: null });
 		}
-	}, [selectedImg, positionMode, applyChanges]);
+	}, [selectedImg, positionMode, applyChanges, getWin]);
 
 	// Always render root div so ownerDocument is accessible from the start.
 	if(!selectedImg || !imgRect) {

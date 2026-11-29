@@ -15,7 +15,8 @@
  */
 
 // Parse a semicolon-separated CSS style string into a Map of prop -> value.
-function parseStyleString(s) {
+// An empty value ("left: ") is kept as '' and means "remove this property" when merging.
+export function parseStyleString(s) {
 	const map = new Map();
 	(s || '').split(';').forEach((decl)=>{
 		const idx = decl.indexOf(':');
@@ -27,11 +28,11 @@ function parseStyleString(s) {
 	return map;
 }
 
-// Parse a Homebrewery comma-separated attribute block string (without braces)
+// Parse a Homebrewery comma-separated attribute block string (surrounding braces optional)
 // into a Map of key -> value, preserving non-style entries.
-function parseAttrBlock(s) {
+export function parseAttrBlock(s) {
 	const map = new Map();
-	(s || '').split(',').forEach((entry)=>{
+	(s || '').trim().replace(/^\{([^]*)\}$/, '$1').split(',').forEach((entry)=>{
 		const idx = entry.indexOf(':');
 		if(idx < 0) return;
 		const key = entry.slice(0, idx).trim();
@@ -42,31 +43,39 @@ function parseAttrBlock(s) {
 }
 
 // Serialize a Map back to Homebrewery attribute block format: key:value,key:value
-function serializeAttrBlock(map) {
+export function serializeAttrBlock(map) {
 	return [...map.entries()].map(([k, v])=>`${k}:${v}`).join(',');
 }
 
 // Merge incoming CSS style declarations (from imageEditor) into an existing
 // Homebrewery attribute block map. Style properties override existing ones.
 // Non-style keys (e.g. blendmode, float) are preserved as-is.
-function mergeStyleIntoAttrMap(attrMap, incomingStyleString) {
-	const incomingMap = parseStyleString(incomingStyleString);
+// An empty incoming value deletes the property. Leaving absolute positioning also drops
+// left/top, which would otherwise shift the image once it is back in normal flow.
+function mergeStyleMaps(targetMap, incomingMap) {
 	for(const [prop, val] of incomingMap) {
-		// Remove units/spaces for compact format: "134px" stays "134px", "absolute" stays "absolute"
-		attrMap.set(prop, val);
+		if(val === '') targetMap.delete(prop);
+		else targetMap.set(prop, val);
 	}
-	return attrMap;
+	if(incomingMap.has('position') && incomingMap.get('position') !== 'absolute') {
+		targetMap.delete('left');
+		targetMap.delete('top');
+	}
+	return targetMap;
+}
+
+// Homebrewery's attribute block spells mix-blend-mode as `blendmode`.
+function mergeStyleIntoAttrMap(attrMap, incomingStyleString) {
+	const incoming = new Map([...parseStyleString(incomingStyleString)]
+		.map(([prop, val])=>[prop === 'mix-blend-mode' ? 'blendmode' : prop, val]));
+	return mergeStyleMaps(attrMap, incoming);
 }
 
 // Merge new style declarations into an existing inline CSS style string.
 // New properties override existing ones; others are preserved.
 // Used only for HTML <img style="..."> tags.
 export function mergeInlineStyles(existing, incoming) {
-	const existingMap = parseStyleString(existing);
-	const incomingMap = parseStyleString(incoming);
-	for(const [prop, val] of incomingMap) {
-		existingMap.set(prop, val);
-	}
+	const existingMap = mergeStyleMaps(parseStyleString(existing), parseStyleString(incoming));
 	return [...existingMap.entries()].map(([p, v])=>`${p}: ${v}`).join('; ');
 }
 
@@ -76,9 +85,11 @@ function patchHtmlImgStyle(tag, newStyleDecls) {
 	const match = styleAttrRx.exec(tag);
 	if(match) {
 		const merged = mergeInlineStyles(match[2], newStyleDecls);
-		return tag.slice(0, match.index) + `style="${merged}"` + tag.slice(match.index + match[0].length);
+		const styleAttr = merged ? `style="${merged}"` : '';
+		return tag.slice(0, match.index) + styleAttr + tag.slice(match.index + match[0].length);
 	}
-	return tag.replace(/(\s*\/?>)\s*$/, ` style="${newStyleDecls}"$1`);
+	const added = mergeInlineStyles('', newStyleDecls);
+	return added ? tag.replace(/(\s*\/?>)\s*$/, ` style="${added}"$1`) : tag;
 }
 
 // Markdown image: merge style properties into the existing {key:value,...} attribute block.
@@ -96,7 +107,8 @@ function patchMarkdownImgStyle(imgLine, newStyleDecls) {
 	// Parse the existing block into a map, merge incoming style, re-serialize.
 	const attrMap = parseAttrBlock(existingBlockContent);
 	mergeStyleIntoAttrMap(attrMap, newStyleDecls);
-	const newBlock = `{${serializeAttrBlock(attrMap)}}`;
+	// Drop the braces entirely if every attribute was removed.
+	const newBlock = attrMap.size ? `{${serializeAttrBlock(attrMap)}}` : '';
 
 	const afterImgEnd = match.index + match[1].length + (match[2] ? match[2].length : 0);
 	return imgLine.slice(0, match.index) + imgPart + newBlock + imgLine.slice(afterImgEnd);
