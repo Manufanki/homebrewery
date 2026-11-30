@@ -16,3 +16,6 @@ startMViewer.bat
 
 coverage
 __pycache__/
+
+# Remembered Markdown folder (file mode)
+.hb-files.local.json

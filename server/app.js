@@ -35,8 +35,9 @@ import forceSSL           from './forcessl.mw.js';
 
 import dbCheck            from './middleware/dbCheck.js';
 import { createFileStorage, fileStorageRoutes } from './file-storage.js';
-import { styleTemplateRoutes } from './style-templates.js';
+import { styleTemplateRoutes, createStyleTemplateStore } from './style-templates.js';
 import { kokoroRoutes } from './kokoro.js';
+import { createFolderManager, folderRoutes } from './file-folder.js';
 
 import cors from 'cors';
 
@@ -145,10 +146,16 @@ export default async function createApp(vite) {
 	};
 
 	if(fileMode) {
-		const directory = path.resolve(config.get('hb_files') || '../markdown');
-		const store = createFileStorage(directory, api.mergeBrewText);
-		console.log(`File storage: ${store.root}`);
-		app.use(fileStorageRoutes(store, { themeHandler: api.getThemeBundle, defaultMetaTags }));
+		const styleTemplates = createStyleTemplateStore();
+		const folders = createFolderManager({
+			configuredDirectory : config.get('hb_files'),
+			defaultDirectory    : '../markdown',
+			settingsFile        : path.resolve(config.get('hb_files_settings') || '.hb-files.local.json'),
+			createStore         : (directory)=>createFileStorage(directory, api.mergeBrewText, styleTemplates),
+		});
+		console.log(`File storage: ${folders.current().root}`);
+		app.use(folderRoutes(folders));
+		app.use(fileStorageRoutes(folders, { themeHandler: api.getThemeBundle, defaultMetaTags }));
 	} else {
 		app.use(pageRoutes({
 			defaultMetaTags,
@@ -330,7 +337,9 @@ export default async function createApp(vite) {
 
 		if(err.originalUrl?.startsWith('/api')) {
 		// console.log('API error');
-			res.status(err.status || err.response?.status || 500).send(err);
+			// Error#message is not enumerable, so it is lost when the error is serialized. In local
+			// file mode, pass it along so the UI can show it (e.g. "Folder not found: …").
+			res.status(err.status || err.response?.status || 500).send(fileMode ? { ...err, message: err.message } : err);
 			return;
 		}
 

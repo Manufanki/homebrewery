@@ -52,15 +52,34 @@ export function createFileStorage(directory, serialize, styleTemplates = createS
 		return { ...brew, filePath: name, editId: id, shareId: id, version: revision(source), createdAt: stats.birthtime, updatedAt: stats.mtime };
 	};
 
-	const list = (folder = '')=>{
-		const entries = fs.readdirSync(folder ? resolve(folder) : root, { withFileTypes: true });
-		return entries.flatMap((entry)=>{
-			const name = folder ? `${folder}/${entry.name}` : entry.name;
-			if(entry.isSymbolicLink() || entry.name.startsWith('.')) return [];
-			if(entry.isDirectory()) return list(name);
-			if(!entry.isFile() || !/\.md$/i.test(entry.name)) return [];
-			return [{ filePath: name, editId: fileId(name), title: path.basename(entry.name, path.extname(entry.name)) }];
-		}).sort((left, right)=>left.filePath.localeCompare(right.filePath));
+	// Folders that never hold brews but can be huge, and limits so that picking a very large
+	// folder (a whole drive, the home folder) cannot stall the server.
+	const SKIPPED_FOLDERS = new Set(['node_modules', '$RECYCLE.BIN', 'System Volume Information']);
+	const MAX_DEPTH = 8;
+	const MAX_FILES = 5000;
+	const list = ()=>{
+		const files = [];
+		const walk = (folder, depth)=>{
+			let entries;
+			try {
+				entries = fs.readdirSync(folder ? resolve(folder) : root, { withFileTypes: true });
+			} catch (error) {
+				if(!folder) throw error;
+				return; // unreadable sub-folder (permissions): skip it
+			}
+			for (const entry of entries) {
+				if(files.length >= MAX_FILES) return;
+				const name = folder ? `${folder}/${entry.name}` : entry.name;
+				if(entry.isSymbolicLink() || entry.name.startsWith('.') || SKIPPED_FOLDERS.has(entry.name)) continue;
+				if(entry.isDirectory()) {
+					if(depth < MAX_DEPTH) walk(name, depth + 1);
+				} else if(entry.isFile() && /\.md$/i.test(entry.name)) {
+					files.push({ filePath: name, editId: fileId(name), title: path.basename(entry.name, path.extname(entry.name)) });
+				}
+			}
+		};
+		walk('', 0);
+		return files.sort((left, right)=>left.filePath.localeCompare(right.filePath));
 	};
 
 	const save = (name, brew, create = false)=>{
@@ -102,7 +121,10 @@ export function createFileStorage(directory, serialize, styleTemplates = createS
 	return { root, resolve, decode, read, list, save, styleTemplates };
 }
 
-export function fileStorageRoutes(store, { themeHandler, defaultMetaTags }) {
+// `source` is either a file store or a folder manager ({ current() }) whose store can change
+// while the server runs; every request uses the store that is current at that moment.
+export function fileStorageRoutes(source, { themeHandler, defaultMetaTags }) {
+	const currentStore = typeof source.current === 'function' ? ()=>source.current() : ()=>source;
 	const router = express.Router();
 	router.use((req, res, next)=>{
 		if(!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
@@ -112,7 +134,7 @@ export function fileStorageRoutes(store, { themeHandler, defaultMetaTags }) {
 		}
 		next();
 	});
-	router.get('/api/files', (req, res)=>res.json(store.list()));
+	router.get('/api/files', (req, res)=>res.json(currentStore().list()));
 	router.post('/api/restart', (req, res)=>{
 		if(!req.app.locals.restartHomebrewery) return res.status(503).json({ message: 'Restart is unavailable in this server.' });
 		if(req.app.locals.restarting) return res.status(409).json({ message: 'Homebrewery is already restarting.' });
@@ -131,17 +153,20 @@ export function fileStorageRoutes(store, { themeHandler, defaultMetaTags }) {
 		const format = signatures[req.get('content-type')?.split(';')[0]];
 		if(!Buffer.isBuffer(image) || !format || !format[1](image)) throw fail(400, 'Choose a PNG, JPEG, GIF, or WebP image (up to 10 MB).');
 		const name = `assets/dropped/${randomUUID()}.${format[0]}`;
-		const target = store.resolve(name);
+		const target = currentStore().resolve(name);
 		fs.mkdirSync(path.dirname(target), { recursive: true });
 		fs.writeFileSync(target, image, { flag: 'wx' });
 		res.status(201).json({ url: `/files/content/${name}` });
 	});
-	router.use(styleTemplateRoutes(store.styleTemplates));
+	router.use(styleTemplateRoutes(currentStore().styleTemplates));
 	router.post('/api', (req, res)=>{
 		if(typeof req.body.filePath !== 'string') throw fail(400, 'Choose a Markdown file path.');
-		res.status(201).json(store.save(req.body.filePath, req.body, true));
+		res.status(201).json(currentStore().save(req.body.filePath, req.body, true));
 	});
-	router.put('/api/update/:id', (req, res)=>res.json(store.save(store.decode(req.params.id), req.body)));
+	router.put('/api/update/:id', (req, res)=>{
+		const store = currentStore();
+		res.json(store.save(store.decode(req.params.id), req.body));
+	});
 	router.get('/api/theme/:renderer/:id', (req, res, next)=>{
 		let theme = req.params.id;
 		const renderer = req.params.renderer === 'legacy' ? 'Legacy' : req.params.renderer;
@@ -155,28 +180,28 @@ export function fileStorageRoutes(store, { themeHandler, defaultMetaTags }) {
 	});
 	router.get('/api/fetch/:id', (req, res)=>{
 		res.set('Cache-Control', 'no-store');
-		res.json({ brew: store.read(req.params.id) });
+		res.json({ brew: currentStore().read(req.params.id) });
 	});
 	router.get('/download/:id', (req, res)=>{
-		const name = store.decode(req.params.id);
-		res.download(store.resolve(name));
+		const name = currentStore().decode(req.params.id);
+		res.download(currentStore().resolve(name));
 	});
 	router.get('/files/content/{*name}', (req, res, next)=>{
 		const name = req.params.name.join('/');
-		const target = store.resolve(name);
+		const target = currentStore().resolve(name);
 		if(!/\.(png|jpe?g|gif|webp|avif|svg|woff2?|ttf|otf)$/i.test(name)) return res.sendStatus(404);
 		res.set('Cache-Control', 'no-store');
 		res.sendFile(target, (error)=>{ if(error) next(error); });
 	});
 	router.get(['/', '/files'], (req, res, next)=>{
-		req.brews = store.list();
+		req.brews = currentStore().list();
 		req.customUrl = '/files';
 		req.ogMeta = { ...defaultMetaTags, title: 'Markdown Files' };
 		next();
 	});
 	router.get('/new', (req, res)=>res.redirect('/files?new=1'));
 	router.get(['/edit/:id', '/share/:id'], (req, res, next)=>{
-		req.brew = store.read(req.params.id);
+		req.brew = currentStore().read(req.params.id);
 		req.userThemes = [];
 		const folder = path.posix.dirname(req.brew.filePath);
 		req.assetBase = `/files/content/${folder === '.' ? '' : `${folder.split('/').map(encodeURIComponent).join('/')}/`}`;
