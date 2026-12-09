@@ -39,6 +39,8 @@ import { styleTemplateRoutes, createStyleTemplateStore } from './style-templates
 import { kokoroRoutes } from './kokoro.js';
 import { createFolderManager, folderRoutes } from './file-folder.js';
 
+import { pdfExportRoutes } from './pdf-export.js';
+
 import cors from 'cors';
 
 export default async function createApp(vite) {
@@ -75,6 +77,8 @@ export default async function createApp(vite) {
 
 	app.use('/', serveCompressedStaticAssets('build'));
 	app.use((req, res, next)=>fileMode && req.path.startsWith('/files/content/') ? next() : contentNegotiation(req, res, next));
+	const pdfExportEnabled = isLocalEnvironment || config.get('enable_pdf_export') === true;
+	if(pdfExportEnabled) app.use(pdfExportRoutes()); // before bodyParser: has its own, larger body limit
 	app.use(bodyParser.json({ limit: '25mb' }));
 	app.use(cookieParser());
 	if(!fileMode && !isLocalEnvironment) app.use(forceSSL);
@@ -264,6 +268,7 @@ export default async function createApp(vite) {
 		const configuration = {
 			local            : isLocalEnvironment,
 			fileMode         : fileMode,
+			pdfExport        : pdfExportEnabled,
 			assetBase        : req.assetBase || (fileMode ? '/files/content/' : undefined),
 			publicUrl        : config.get('publicUrl') ?? '',
 			baseUrl          : `${req.protocol}://${req.get('host')}`,

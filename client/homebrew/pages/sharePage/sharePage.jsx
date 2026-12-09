@@ -107,12 +107,12 @@ const SharePage = (props)=>{
 
 				<Nav.section>
 					{global.config?.fileMode ? <>
-						<PrintNavItem />
+						<PrintNavItem title={currentBrew.title} />
 						{renderEditLink()}
 						<Nav.item href={`/download/${currentBrew.shareId}`} icon='fas fa-download'>download</Nav.item>
 					</> : currentBrew.shareId && (
 						<>
-							<PrintNavItem />
+							<PrintNavItem title={currentBrew.title} />
 							<Nav.dropdown>
 								<Nav.item color='red' icon='fas fa-code'>
 									source
