@@ -138,6 +138,13 @@ File mode binds to `127.0.0.1` and is intended for trusted local documents only.
 Paths are restricted to the selected folder, symbolic links are rejected,
 and existing files cannot be overwritten when creating a new document.
 
+### PDF Export with Bookmarks
+
+The browser print dialog creates PDFs without bookmarks. In local environments (`--node_env=local` or `docker`) the **get PDF** menu therefore has a second option, **PDF with bookmarks**: the server prints the current preview with headless Chrome (Puppeteer) as a tagged PDF and builds the bookmark outline from the `h1`-`h3` headings. Layout, fonts and backgrounds come from the same rendered preview, and unsaved edits are included.
+
+- `npm install` downloads a matching Chrome for Puppeteer once. To use an installed browser instead, set `HB_PDF_CHROME` to its executable (for example `C:\Program Files\Google\Chrome\Application\chrome.exe`) and install with `PUPPETEER_SKIP_DOWNLOAD=1`.
+- Outside local environments the option is off; set `"enable_pdf_export": true` in the config to turn it on. The endpoint renders posted HTML in a headless browser, so only enable it on servers you trust your users with.
+
 ### Running the application on FreeBSD or FreeNAS
 
 Please see the docs here: [README.FreeBSD.md](./README.FREEBSD.md)

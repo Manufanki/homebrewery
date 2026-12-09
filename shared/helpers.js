@@ -114,27 +114,31 @@ const splitTextStyleAndMetadata = (brew)=>{
 	if(typeof brew.tags === 'string') brew.tags = brew.tags ? [brew.tags] : [];
 };
 
+// Wait for everything the print output depends on (automatic pagination, lazy images).
+const prepareBrewForPrint = async ()=>{
+	const preparation = [];
+	document.dispatchEvent(new CustomEvent('print:startprep', { detail: { waitUntil: (promise)=>preparation.push(promise) } }));
+	await Promise.all(preparation);
+	await new Promise((resolve)=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+	const iframeDoc = window.frames['BrewRenderer'].contentDocument;
+
+	// get all img elements with lazy loading (currently only elements generated through MarkedJS)
+	const lazyImages = [...iframeDoc.querySelectorAll('img[loading="lazy"]')];
+	lazyImages.forEach((img)=>{ img.loading = 'eager'; });
+
+	// waits for images to load before resolving promise and opening print dialog
+	await Promise.all(
+		lazyImages
+						.filter((img)=>!img.complete)
+						.map((img)=>new Promise((resolve)=>{ img.onload = resolve; img.onerror = resolve; }))
+	);
+	return iframeDoc;
+};
+
 const printCurrentBrew = async ()=>{
 	if(window.typeof !== 'undefined') {
-		// fire a custom event for the print cycle
-		const preparation = [];
-		document.dispatchEvent(new CustomEvent('print:startprep', { detail: { waitUntil: (promise)=>preparation.push(promise) } }));
 		try {
-			await Promise.all(preparation);
-			await new Promise((resolve)=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-			const iframeDoc = window.frames['BrewRenderer'].contentDocument;
-
-			// get all img elements with lazy loading (currently only elements generated through MarkedJS)
-			const lazyImages = [...iframeDoc.querySelectorAll('img[loading="lazy"]')];
-			lazyImages.forEach((img)=>{ img.loading = 'eager'; });
-
-			// waits for images to load before resolving promise and opening print dialog
-			await Promise.all(
-				lazyImages
-								.filter((img)=>!img.complete)
-								.map((img)=>new Promise((resolve)=>{ img.onload = resolve; img.onerror = resolve; }))
-			);
-
+			const iframeDoc = await prepareBrewForPrint();
 			window.frames['BrewRenderer'].contentWindow.print();
 
 			//Force DOM reflow; Print dialog causes a repaint, and @media print CSS somehow makes out-of-view pages disappear
@@ -146,6 +150,58 @@ const printCurrentBrew = async ()=>{
 			// when lazy load images have all been loaded, and the doc re-rendered for print preview, emit 'finished' event.
 			document.dispatchEvent(new CustomEvent('print:finishedprep'));
 		}
+	}
+};
+
+// Snapshot the rendered preview as a static HTML document for the server-side PDF export.
+// Headings deeper than outlineDepth get role="none" so Chrome leaves them out of the PDF bookmarks.
+const serializeBrewDocument = (iframeDoc, { outlineDepth = 3 } = {})=>{
+	const root = iframeDoc.documentElement.cloneNode(true);
+	const skipped = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].slice(outlineDepth).join(',');
+	if(skipped) root.querySelectorAll(skipped).forEach((heading)=>heading.setAttribute('role', 'none'));
+	root.querySelectorAll('script, .toolBar, .headerNav, .imageEditor').forEach((el)=>el.remove());
+	root.querySelectorAll('img[loading="lazy"]').forEach((img)=>img.setAttribute('loading', 'eager'));
+
+	// The server renders the snapshot from its own URL; keep relative links resolving like they do in the preview.
+	const head = root.querySelector('head');
+	let base = head.querySelector('base[href]');
+	if(!base) {
+		base = iframeDoc.createElement('base');
+		head.prepend(base);
+	}
+	const baseUrl = new URL(iframeDoc.baseURI);
+	base.setAttribute('href', baseUrl.origin === window.location.origin ? `${baseUrl.pathname}${baseUrl.search}` : baseUrl.href);
+	base.removeAttribute('target');
+	return `<!DOCTYPE html>\n${root.outerHTML}`;
+};
+
+// Render the brew to a PDF with bookmarks (outline) built from its headings, via headless Chrome on the server.
+const exportCurrentBrewPdf = async (title = '')=>{
+	if(typeof window === 'undefined') return;
+	document.dispatchEvent(new CustomEvent('pdfexport:start'));
+	try {
+		const iframeDoc = await prepareBrewForPrint();
+		const res = await fetch('/api/pdf-export', {
+			method  : 'POST',
+			headers : { 'Content-Type': 'application/json' },
+			body    : JSON.stringify({ html: serializeBrewDocument(iframeDoc), title }),
+		});
+		if(!res.ok) {
+			const body = await res.json().catch(()=>({}));
+			throw new Error(body.message || `PDF export failed (${res.status})`);
+		}
+		const blob = await res.blob();
+		const url = URL.createObjectURL(blob);
+		const link = document.createElement('a');
+		link.href = url;
+		link.download = `${(title || 'brew').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'brew'}.pdf`;
+		document.body.appendChild(link);
+		link.click();
+		link.remove();
+		setTimeout(()=>URL.revokeObjectURL(url), 60000);
+	} finally {
+		document.dispatchEvent(new CustomEvent('print:finishedprep'));
+		document.dispatchEvent(new CustomEvent('pdfexport:finished'));
 	}
 };
 
@@ -230,6 +286,8 @@ const debugTextMismatch = (clientTextRaw, serverTextRaw, label)=>{
 export {
 	splitTextStyleAndMetadata,
 	printCurrentBrew,
+	exportCurrentBrewPdf,
+	serializeBrewDocument,
 	fetchThemeBundle,
 	brewSnippetsToJSON,
 	debugTextMismatch,

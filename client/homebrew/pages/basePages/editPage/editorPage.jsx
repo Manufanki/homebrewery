@@ -490,7 +490,7 @@ const EditorPage = (props)=>{
 						{(pageName == 'editPage') && renderAutoSaveButton()}
 					</Nav.dropdown>}
 				{global.config?.fileMode ? <Nav.item href='/files?new=1' icon='fas fa-plus'>new file</Nav.item> : <NewBrewItem />}
-				<PrintNavItem />
+				<PrintNavItem title={currentBrew.title} />
 				{global.config?.fileMode ? <>
 					<Nav.item href={`/share/${currentBrew.shareId}`} icon='fas fa-eye'>preview</Nav.item>
 					<Nav.item href={`/download/${currentBrew.editId}`} icon='fas fa-download'>download</Nav.item>

@@ -138,6 +138,7 @@
     "node": "^26.12.0",
     "pagedjs": "^0.4.3",
     "prettier": "^3.9.10",
+    "puppeteer": "^26.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-frame-component": "^5.3.2",
