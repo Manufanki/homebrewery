@@ -259,7 +259,7 @@ function paginationWorker() {
 						if(child.classList.contains('columnSplit') || child.classList.contains('hbSourceMarker') || isOutOfFlow(child)) continue;
 						checked++;
 						for (const rect of child.getClientRects()) {
-							if(rect.width === 0 && rect.height === 0) continue;
+							if(rect.height === 0) continue;
 							if(Math.round(rect.left) >= end || Math.floor(rect.bottom) > vEnd) return true;
 						}
 					}
@@ -331,6 +331,11 @@ function paginationWorker() {
 								? range.startContainer.childNodes[range.startOffset]
 								: range.startContainer;
 							if(isOutOfFlow(startCandidate)) range = undefined;
+							// A spanning block (e.g. {{wide}}) that fills the page pushes the empty remainder of the
+							// section container past the bottom edge, so paged.js reports the whole section as
+							// overflowing. Breaking there moves everything to the next page and loops forever
+							// (blank page). Drop it and let the content-based search below pick the break.
+							else if(startCandidate?.nodeType === 1 && (startCandidate.classList.contains('hb-auto-source') || startCandidate.classList.contains('columnWrapper'))) range = undefined;
 						}
 						if(range) {
 							const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
@@ -358,6 +363,20 @@ function paginationWorker() {
 										range.selectNode(child);
 										break;
 									}
+									if(bottom > vEnd + 1) {
+										// The overflowing child starts at the top of the page (e.g. a {{wide}} block holding a
+										// table taller than the page): moving it would leave this page empty, so break inside it.
+										const inner = [...child.querySelectorAll('tr, li, p, dt, dd, h1, h2, h3, h4, h5, h6, blockquote, .block')].find((el)=>{
+											if(isOutOfFlow(el)) return false;
+											const r = el.getBoundingClientRect();
+											return r.height > 0 && Math.floor(r.bottom) > vEnd + 1 && Math.round(r.top) > vStart + 5;
+										});
+										if(inner) {
+											range = document.createRange();
+											range.selectNode(inner);
+											break;
+										}
+									}
 								}
 								if(range) break;
 							}
@@ -384,7 +403,13 @@ function paginationWorker() {
 						}
 						if(lastCleanSpanNode?.dataset?.ref) {
 							const renderedSpan = rendered.querySelector(`[data-ref="${lastCleanSpanNode.dataset.ref}"]`);
-							if(renderedSpan && startNode !== renderedSpan && (renderedSpan.compareDocumentPosition(startNode) & Node.DOCUMENT_POSITION_PRECEDING)) {
+							const spanHasEarlierContent = (()=>{
+								for (let p = renderedSpan?.previousElementSibling; p; p = p.previousElementSibling) {
+									if(!p.classList.contains('columnSplit') && !p.classList.contains('hbSourceMarker') && !isOutOfFlow(p) && p.getBoundingClientRect().height > 0) return true;
+								}
+								return false;
+							})();
+							if(renderedSpan && spanHasEarlierContent && startNode !== renderedSpan && (renderedSpan.compareDocumentPosition(startNode) & Node.DOCUMENT_POSITION_PRECEDING)) {
 								startNode = renderedSpan;
 							}
 						}
