@@ -6,15 +6,17 @@ import { DEFAULT_BREW } from './brewDefaults.js';
 import { splitTextStyleAndMetadata } from '../shared/helpers.js';
 import Themes from '../themes/themes.json' with { type: 'json' };
 import { createStyleTemplateStore, styleTemplateRoutes } from './style-templates.js';
+import { createAssetResolver, parseMounts } from './asset-resolver.js';
 
 const fail = (status, message)=>Object.assign(new Error(message), { status });
 const revision = (text)=>createHash('sha256').update(text).digest('hex');
 const fileId = (name)=>Buffer.from(name).toString('base64url');
 
-export function createFileStorage(directory, serialize, styleTemplates = createStyleTemplateStore()) {
+export function createFileStorage(directory, serialize, styleTemplates = createStyleTemplateStore(), { globalMounts = [], logger = console } = {}) {
 	fs.mkdirSync(directory, { recursive: true });
 	const root = fs.realpathSync(directory);
 	const locks = new Set();
+	const assets = createAssetResolver({ root, globalMounts, logger });
 
 	const resolve = (name)=>{
 		if(typeof name !== 'string' || !name || name.includes('\\') || name.includes('\0') || name.includes(':') || path.posix.isAbsolute(name) || name.split('/').some((part)=>!part || part === '.' || part === '..'))
@@ -82,6 +84,30 @@ export function createFileStorage(directory, serialize, styleTemplates = createS
 		return files.sort((left, right)=>left.filePath.localeCompare(right.filePath));
 	};
 
+	// Per-brew mounts from the `mounts:` entry of a brew's metadata block; relative folders are
+	// resolved against the brew's own folder. Cached until the Markdown file changes.
+	const brewMountCache = new Map();
+	const brewMounts = (id)=>{
+		const name = decode(id);
+		const target = resolve(name);
+		let stats;
+		try { stats = fs.statSync(target); } catch { return []; }
+		const key = `${stats.mtimeMs}:${stats.size}`;
+		const cached = brewMountCache.get(id);
+		if(cached?.key === key) return cached.mounts;
+		let mounts = [];
+		try {
+			const brew = read(id);
+			mounts = parseMounts(brew.mounts, { baseDir: path.dirname(target), source: name, logger });
+		} catch (error) {
+			logger.warn(`Cannot read asset mounts of ${name}: ${error.message}`);
+		}
+		brewMountCache.set(id, { key, mounts });
+		return mounts;
+	};
+
+	const resolveAsset = (requestPath, { brewId } = {})=>assets.resolveAsset(requestPath, { brewMounts: brewId ? brewMounts(brewId) : [] });
+
 	const save = (name, brew, create = false)=>{
 		if(!/\.md$/i.test(name)) throw fail(400, 'Only .md files can be saved.');
 		const target = resolve(name);
@@ -118,7 +144,7 @@ export function createFileStorage(directory, serialize, styleTemplates = createS
 		}
 	};
 
-	return { root, resolve, decode, read, list, save, styleTemplates };
+	return { root, resolve, resolveAsset, mounts: assets.mounts, brewMounts, decode, read, list, save, styleTemplates };
 }
 
 // `source` is either a file store or a folder manager ({ current() }) whose store can change
@@ -186,13 +212,16 @@ export function fileStorageRoutes(source, { themeHandler, defaultMetaTags }) {
 		const name = currentStore().decode(req.params.id);
 		res.download(currentStore().resolve(name));
 	});
-	router.get('/files/content/{*name}', (req, res, next)=>{
-		const name = req.params.name.join('/');
-		const target = currentStore().resolve(name);
-		if(!/\.(png|jpe?g|gif|webp|avif|svg|woff2?|ttf|otf)$/i.test(name)) return res.sendStatus(404);
+	// Images and fonts: the Markdown folder first, then asset mounts (see asset-resolver.js).
+	// /files/brew/<id>/... additionally applies the mounts from that brew's metadata.
+	const sendAsset = (req, res, next, brewId)=>{
+		const asset = currentStore().resolveAsset(req.params.name.join('/'), { brewId });
+		if(!asset) return res.sendStatus(404);
 		res.set('Cache-Control', 'no-store');
-		res.sendFile(target, (error)=>{ if(error) next(error); });
-	});
+		res.sendFile(asset.file, (error)=>{ if(error) next(error); });
+	};
+	router.get('/files/content/{*name}', (req, res, next)=>sendAsset(req, res, next));
+	router.get('/files/brew/:id/{*name}', (req, res, next)=>sendAsset(req, res, next, req.params.id));
 	router.get(['/', '/files'], (req, res, next)=>{
 		req.brews = currentStore().list();
 		req.customUrl = '/files';
@@ -204,7 +233,9 @@ export function fileStorageRoutes(source, { themeHandler, defaultMetaTags }) {
 		req.brew = currentStore().read(req.params.id);
 		req.userThemes = [];
 		const folder = path.posix.dirname(req.brew.filePath);
-		req.assetBase = `/files/content/${folder === '.' ? '' : `${folder.split('/').map(encodeURIComponent).join('/')}/`}`;
+		// The id goes into the path, not the query: relative URLs drop the base URL's query.
+		const contentBase = Array.isArray(req.brew.mounts) && req.brew.mounts.length ? `/files/brew/${req.params.id}/` : '/files/content/';
+		req.assetBase = `${contentBase}${folder === '.' ? '' : `${folder.split('/').map(encodeURIComponent).join('/')}/`}`;
 		req.ogMeta = { ...defaultMetaTags, title: req.brew.title };
 		res.set('Cache-Control', 'no-store');
 		next();

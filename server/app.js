@@ -35,6 +35,7 @@ import forceSSL           from './forcessl.mw.js';
 
 import dbCheck            from './middleware/dbCheck.js';
 import { createFileStorage, fileStorageRoutes } from './file-storage.js';
+import { parseMounts } from './asset-resolver.js';
 import { styleTemplateRoutes, createStyleTemplateStore } from './style-templates.js';
 import { kokoroRoutes } from './kokoro.js';
 import { createFolderManager, folderRoutes } from './file-folder.js';
@@ -76,7 +77,7 @@ export default async function createApp(vite) {
 	}
 
 	app.use('/', serveCompressedStaticAssets('build'));
-	app.use((req, res, next)=>fileMode && req.path.startsWith('/files/content/') ? next() : contentNegotiation(req, res, next));
+	app.use((req, res, next)=>fileMode && (req.path.startsWith('/files/content/') || req.path.startsWith('/files/brew/')) ? next() : contentNegotiation(req, res, next));
 	const pdfExportEnabled = isLocalEnvironment || config.get('enable_pdf_export') === true;
 	if(pdfExportEnabled) app.use(pdfExportRoutes()); // before bodyParser: has its own, larger body limit
 	app.use(bodyParser.json({ limit: '25mb' }));
@@ -151,11 +152,12 @@ export default async function createApp(vite) {
 
 	if(fileMode) {
 		const styleTemplates = createStyleTemplateStore();
+		const globalMounts = parseMounts(config.get('hb_mounts'), { source: 'hb_mounts' });
 		const folders = createFolderManager({
 			configuredDirectory : config.get('hb_files'),
 			defaultDirectory    : '../markdown',
 			settingsFile        : path.resolve(config.get('hb_files_settings') || '.hb-files.local.json'),
-			createStore         : (directory)=>createFileStorage(directory, api.mergeBrewText, styleTemplates),
+			createStore         : (directory)=>createFileStorage(directory, api.mergeBrewText, styleTemplates, { globalMounts }),
 		});
 		console.log(`File storage: ${folders.current().root}`);
 		app.use(folderRoutes(folders));

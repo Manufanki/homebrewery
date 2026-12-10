@@ -119,6 +119,82 @@ the Markdown file's folder, including for nested files. Images and fonts are
 served from the selected folder; no asset upload or URL rewriting is needed.
 Files can be downloaded as Markdown using the download action.
 
+#### Asset mounts
+
+Images and fonts can also come from folders outside the Markdown folder.
+A mount maps a path segment (`prefix`) to a real folder (`dir`). Markdown
+files keep their relative links; the server decides which folder serves the
+file, in this order (the first hit wins):
+
+1. the Markdown folder itself (the behaviour described above);
+2. mounts from the brew's own `metadata` block (see below);
+3. mounts from `.homebrewery.json` and global mounts, in configuration order.
+
+A mount matches when its `prefix` occurs anywhere in the requested path; the
+part after the first occurrence is looked up in `dir`. With the mount
+`assets` → `C:/Vault/assets`, both `assets/rohan/map.png` and
+`chapters/travel/assets/rohan/map.png` are served from
+`C:/Vault/assets/rohan/map.png`. Mounts only serve images and fonts (png, jpg,
+gif, webp, avif, svg, woff, woff2, ttf, otf), never Markdown or other files.
+Paths with `..` and symbolic links are refused. Mounted folders do not appear in
+the file list.
+
+Example: an Obsidian vault where `export/` holds the Homebrewery Markdown and
+the images live next to it in `assets/`:
+
+```text
+C:\Projects\mittelerde_wiki\
+├── assets\
+│   └── rohan\edoras.png
+└── export\                  ← selected Markdown folder
+    ├── .homebrewery.json
+    └── reisen\rohan.md      ← contains ![Edoras](assets/rohan/edoras.png)
+```
+
+`export/.homebrewery.json`:
+
+```json
+{
+  "mounts": [
+    { "prefix": "assets", "dir": "../assets" }
+  ]
+}
+```
+
+`dir` is absolute or relative to the `.homebrewery.json` file, and `prefix` is
+a single path segment without `/`. The file is optional, is re-read when it
+changes or another folder is selected, and invalid entries (or invalid JSON)
+only log a warning.
+
+Global mounts apply to every folder. Set them in `config/local.json`:
+
+```json
+{ "hb_mounts": [ { "prefix": "fonts", "dir": "C:/Projects/fonts" } ] }
+```
+
+or as JSON in `HB_MOUNTS` / `--hb_mounts` (relative folders are resolved
+against the Homebrewery directory):
+
+```powershell
+$env:HB_MOUNTS = '[{"prefix":"assets","dir":"C:/Vault/assets"}]'
+npm run start:files
+```
+
+A `.homebrewery.json` mount with the same `prefix` replaces the global one.
+
+A single brew can add mounts in its `metadata` block. They apply only to that
+brew, and are tried after the Markdown folder and before the other mounts.
+`dir` is relative to the brew's own file. Reload the page after adding them.
+
+````markdown
+```metadata
+title: Rohan
+mounts:
+  - prefix: assets
+    dir: ../../assets
+```
+````
+
 Saving adds Homebrewery's fenced `metadata` and optional `css` sections to the
 Markdown file, preserving the body, theme, language, snippets, and styles.
 Keep this folder backed up or under version control. If a file changes on disk
