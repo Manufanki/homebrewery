@@ -29,7 +29,7 @@ const getBrowser = ()=>{
 	if(!browserPromise) {
 		browserPromise = (async ()=>{
 			const puppeteer = await loadPuppeteer();
-			const args = ['--font-render-hinting=none'];
+			const args = ['--font-render-hinting=none', '--force-device-scale-factor=1'];
 			if(process.platform === 'linux' && process.getuid?.() === 0) args.push('--no-sandbox');
 			const browser = await puppeteer.launch({
 				headless       : true,
@@ -56,33 +56,46 @@ export const prepareHtml = (html)=>html
 	.replace(/<script\b[\s\S]*?<\/script>/gi, '')
 	.replace(/\sloading=(["'])lazy\1/gi, ' loading="eager"');
 
+// Pin the PDF page to the brew's page box: no CSS @page size from themes or Paged.js,
+// no device scaling and no horizontal overflow that would make Chrome shrink-to-fit.
+export const pageBoxCss = ({ width, height })=>`
+@page { size: ${width}px ${height}px; margin: 0; }
+body { margin: 0 !important; }
+.brewRenderer, .pagesViewport, .pages { width: ${width}px !important; min-width: 0 !important; max-width: none !important; margin: 0 !important; padding: 0 !important; overflow-x: clip !important; }
+.pages { zoom: 1 !important; transform: none !important; }
+`;
+
 const renderPdf = async (url)=>{
 	const browser = await getBrowser();
 	const page = await browser.newPage();
 	try {
 		page.setDefaultTimeout(RENDER_TIMEOUT_MS);
+		await page.setViewport({ width: 1200, height: 1600, deviceScaleFactor: 1 });
 		await page.emulateMediaType('print');
 		await page.goto(url, { waitUntil: 'networkidle0', timeout: RENDER_TIMEOUT_MS });
 		const size = await page.evaluate(async ()=>{
 			await document.fonts.ready;
 			await Promise.all([...document.images].filter((img)=>!img.complete)
 				.map((img)=>new Promise((resolve)=>{ img.onload = resolve; img.onerror = resolve; })));
-			const first = document.querySelector('.page');
+			const first = document.querySelector('.pages .page');
 			if(!first) return null;
-			const rect = first.getBoundingClientRect();
-			return { width: rect.width, height: rect.height };
-		});
+			// offset sizes are layout sizes: unaffected by zoom transforms on ancestors
+			return { width: first.offsetWidth, height: first.offsetHeight };
+		}) || { width: 816, height: 1056 };
+		await page.addStyleTag({ content: pageBoxCss(size) });
+		const overflow = await page.evaluate(()=>({ scrollWidth: Math.max(...[...document.querySelectorAll('.page')].map((el)=>el.getBoundingClientRect().right)), dpr: window.devicePixelRatio }));
+		console.log(`PDF export: page ${size.width}x${size.height}px, document width ${overflow.scrollWidth}px, dpr ${overflow.dpr}`);
 		return await page.pdf({
 			printBackground     : true,
-			preferCSSPageSize   : true,
+			preferCSSPageSize   : false,
 			tagged              : true,
 			outline             : true,
 			displayHeaderFooter : false,
+			scale               : 1,
 			margin              : { top: 0, right: 0, bottom: 0, left: 0 },
-			...(size?.width && size?.height
-				? { width: `${size.width}px`, height: `${size.height}px` }
-				: { format: 'letter' }),
-			timeout : RENDER_TIMEOUT_MS,
+			width               : `${size.width}px`,
+			height              : `${size.height}px`,
+			timeout             : RENDER_TIMEOUT_MS,
 		});
 	} finally {
 		await page.close().catch(()=>{});
