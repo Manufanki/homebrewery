@@ -155,10 +155,20 @@ const printCurrentBrew = async ()=>{
 
 // Snapshot the rendered preview as a static HTML document for the server-side PDF export.
 // Headings deeper than outlineDepth get role="none" so Chrome leaves them out of the PDF bookmarks.
-const serializeBrewDocument = (iframeDoc, { outlineDepth = 3 } = {})=>{
+const serializeBrewDocument = (iframeDoc, { outlineDepth = 3, title = '' } = {})=>{
 	const root = iframeDoc.documentElement.cloneNode(true);
+	// the <title> becomes the PDF's document title
+	if(title) {
+		let titleEl = root.querySelector('head > title');
+		if(!titleEl) {
+			titleEl = iframeDoc.createElement('title');
+			root.querySelector('head').prepend(titleEl);
+		}
+		titleEl.textContent = title;
+	}
 	const skipped = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].slice(outlineDepth).join(',');
 	if(skipped) root.querySelectorAll(skipped).forEach((heading)=>heading.setAttribute('role', 'none'));
+	root.querySelectorAll('.toc h1, .toc h2, .toc h3, .toc h4, .toc h5, .toc h6').forEach((heading)=>{ if(!heading.matches('.toc > h1, .toc > h2, .toc > h3')) heading.setAttribute('role', 'none'); });
 	root.querySelectorAll('script, .toolBar, .headerNav, .imageEditor').forEach((el)=>el.remove());
 	root.querySelectorAll('img[loading="lazy"]').forEach((img)=>img.setAttribute('loading', 'eager'));
 
@@ -184,7 +194,7 @@ const exportCurrentBrewPdf = async (title = '')=>{
 		const res = await fetch('/api/pdf-export', {
 			method  : 'POST',
 			headers : { 'Content-Type': 'application/json' },
-			body    : JSON.stringify({ html: serializeBrewDocument(iframeDoc), title }),
+			body    : JSON.stringify({ html: serializeBrewDocument(iframeDoc, { title }), title }),
 		});
 		if(!res.ok) {
 			const body = await res.json().catch(()=>({}));
